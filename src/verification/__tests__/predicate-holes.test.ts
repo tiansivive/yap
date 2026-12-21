@@ -29,7 +29,7 @@ describe("Open predicate translation", () => {
 		assert(!Eff.failed(answer));
 		const { result, predicate } = answer;
 		expect(result).toEqual(
-			Build.select(Build.var_("f", Build.fn([Build.Bool], Build.Bool)), Build.hole(predicate.val, [Build.bool(true), Build.bool(false)]), Build.Bool),
+			Build.select(Build.var_("f", Build.fn([Build.Bool], Build.Bool), 0), Build.hole(predicate.val, [Build.bool(true), Build.bool(false)]), Build.Bool),
 		);
 	});
 

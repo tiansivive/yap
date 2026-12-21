@@ -34,11 +34,9 @@ import { emit as emitC } from "../Codegen/v2/c/emit";
 import { print as printC } from "../Codegen/v2/c/print";
 import { emit as emitErl } from "../Codegen/v2/erlang/emit";
 import { print as printErl } from "../Codegen/v2/erlang/print";
-import * as Horn from "../verification/horn";
 import { VerificationServiceV2 } from "../verification/V2/service";
 import { Build } from "../verification/solver/ivl/build";
 import { Print as IVLPrint } from "../verification/solver/ivl/print";
-import { Validity } from "../verification/validity";
 
 export type ReplOpts = {
 	codegen: boolean;
@@ -343,24 +341,21 @@ const displayValue = (v: Pipeline.Value): string => {
 	return String(v);
 };
 
-const runVerification = (tm: EB.Term, ty: NF.Value, ctx: EB.Context, registry: Metas.Registry, display: DisplayOpts, binder?: string): void => {
+const runVerification = (tm: EB.Term, ty: NF.Value, ctx: EB.Context, registry: Metas.Registry, display: DisplayOpts, binder?: string): Metas.Registry => {
 	try {
 		const svc = VerificationServiceV2();
-		const { answer, constraints } = match(binder)
+		const { answer } = match(binder)
 			.with(P.string, name => svc.letdec(name, tm, ty, ctx, registry))
 			.otherwise(() => svc.check(tm, ty, ctx, registry));
 
 		if (!Eff.failed(answer)) {
-			const vc = answer.vc;
+			const { vc, validity } = answer;
 
 			if (display.ivl) {
 				console.log("\n-------------- IVL VC ---------------");
 				console.log(IVLPrint.formula(vc));
 				console.log("-------------------------------------\n");
 			}
-
-			const assignment = Horn.solve(constraints);
-			const validity = Validity.check(vc, assignment);
 
 			match(validity)
 				.with({ tag: "valid" }, () => {
@@ -374,12 +369,14 @@ const runVerification = (tm: EB.Term, ty: NF.Value, ctx: EB.Context, registry: M
 					console.log(`? Verification inconclusive: ${reason}\n`);
 				})
 				.exhaustive();
+			return { ...registry, ...answer.predicates };
 		} else {
 			console.warn("Verification error:", answer[Eff.ABORT]);
 		}
 	} catch (err) {
 		console.warn("Verification failed:", err instanceof Error ? err.message : String(err));
 	}
+	return registry;
 };
 
 const evalCodegenJS = (mod: MIR.Module, ffi: Record<string, (...args: unknown[]) => unknown>): unknown => {
@@ -482,13 +479,15 @@ const interpret = (stmt: Src.Statement, state: ReplState, opts: ReplOpts): ReplS
 			return { ...state, ctx: next, boundary: nextBoundary };
 		})
 		.with({ type: "let" }, s => {
-			const [name, result, nextBoundary] = EB.Mod.letdec(s, state.ctx, state.boundary);
+			const [name, result, elaborated] = EB.Mod.letdec(s, state.ctx, state.boundary);
 			if (E.isLeft(result)) {
 				console.warn(EB.V2.display(result.left));
 				return state;
 			}
 
 			const [[tm, ty, _us], next] = result.right;
+			const registry = opts.verify ? runVerification(tm, ty, next, elaborated.registry, state.display, name) : elaborated.registry;
+			const nextBoundary = { ...elaborated, registry };
 			const disp = shown(next, nextBoundary.registry);
 
 			if (state.display.elaboration) {
@@ -505,11 +504,13 @@ const interpret = (stmt: Src.Statement, state: ReplState, opts: ReplOpts): ReplS
 				console.log("-------------------------------------\n");
 			}
 
-			if (opts.verify) {
-				runVerification(tm, ty, next, nextBoundary.registry, state.display, name);
-			}
-
-			const compiled = Pipeline.lowerTermWithContext(tm, next, Metas.solutions(nextBoundary.registry), { parentBinders: [name] });
+			// Keep the verified binding available when the backend cannot lower its body.
+			const compiled = E.flatten(
+				E.tryCatch(
+					() => Pipeline.lowerTermWithContext(tm, next, Metas.solutions(registry), { parentBinders: [name] }),
+					err => (err instanceof Error ? err.message : String(err)),
+				),
+			);
 			if (E.isLeft(compiled)) {
 				console.error(compiled.left);
 				return { ...state, ctx: next, boundary: nextBoundary };

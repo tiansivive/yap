@@ -16,7 +16,7 @@ export namespace IVL {
 
 	export type Term =
 		| Hole
-		| { tag: "Var"; name: string; sort: Sort }
+		| ({ tag: "Var" } & Binder)
 		| { tag: "Const"; name: string; sort: Sort }
 		| { tag: "Num"; value: string; sort: NumSort }
 		| { tag: "Bool"; value: boolean }
@@ -38,7 +38,7 @@ export namespace IVL {
 		| { tag: "Forall"; binders: Binder[]; body: Formula; triggers?: Trigger[]; origin?: string }
 		| { tag: "Exists"; binders: Binder[]; body: Formula; origin?: string };
 
-	export type Binder = { name: string; sort: Sort };
+	export type Binder = { name: string; sort: Sort; level?: number };
 	export type Trigger = { terms: Term[] };
 	export type AtomOp = "=" | "!=" | "<" | "<=" | ">" | ">=";
 	export type ArithOp = "+" | "-" | "*" | "/";

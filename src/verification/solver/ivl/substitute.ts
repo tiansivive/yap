@@ -32,7 +32,7 @@ export namespace Substitute {
 
 	const term = (input: IVL.Term, env: ReadonlyMap<string, IVL.Term>): IVL.Term =>
 		match(input)
-			.with(Patterns.Term.Var, ({ name, sort }) => env.get(name) ?? Build.var_(name, sort))
+			.with(Patterns.Term.Var, v => env.get(v.name) ?? v)
 			.with(Patterns.Term.App, ({ head, args, sort }) =>
 				Build.app(
 					head,

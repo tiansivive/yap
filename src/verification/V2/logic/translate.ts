@@ -210,6 +210,34 @@ const application = function* (nf: NF.Value): Verification<IVL.Term> {
 		});
 };
 
+// Evaluation can leave arguments outside an already saturated foreign head.
+// The declaration tells us which arguments are inserted call states.
+const foreign = function* (nf: NF.Value, pending: NF.Value[] = []): Verification<IVL.Term | undefined> {
+	const { value } = yield* NF.view(nf);
+	if (value.type === "App") {
+		return yield* foreign(value.func, [value.arg, ...pending]);
+	}
+	if (value.type !== "External" || value.name in PrimOps) {
+		return;
+	}
+	const declared = (yield* reader.ask()).imports[value.name]?.[1];
+	if (!declared) {
+		return;
+	}
+	const collect = function* (type: NF.Value, [arg, ...rest]: NF.Value[], args: IVL.Term[]): Verification<IVL.Term | undefined> {
+		if (!arg) {
+			return Build.app(value.name, args, yield* mkSort(type));
+		}
+		return yield* match(yield* NF.view(type))
+			.with(NF.View.Sealed(NF.Patterns.Psi), NF.View.Sealed(NF.Patterns.Pi), function* ({ value: { binder, closure } }) {
+				const next = yield* NF.apply(binder, closure, arg);
+				return yield* collect(next, rest, binder.type === "Psi" ? args : [...args, yield* term(arg)]);
+			})
+			.otherwise(() => Eff.of(undefined));
+	};
+	return yield* collect(declared, [...value.args, ...pending], []);
+};
+
 export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 	const ctx = yield* reader.ask();
 	/* The kind is set aside on purpose: it says why a value is stuck, and a term encodes only its structure. */
@@ -252,7 +280,9 @@ export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 			const sort = yield* mkSort(NF.State);
 			return Build.app(State.heads.insert, [current, identity], sort);
 		})
-		.with(NF.Patterns.App, () => application(nf))
+		.with(NF.Patterns.App, function* () {
+			return (yield* foreign(nf)) ?? (yield* application(nf));
+		})
 		.with(NF.Patterns.DepLabel, function* ({ variable }) {
 			return Build.const_(`&${variable.lvl}.${variable.name}`, yield* mkSort(variable.annotation));
 		})
@@ -270,7 +300,7 @@ export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 			if (!definition) {
 				const entry = ctx.env[EB.lvl2idx(ctx, variable.lvl)];
 				const sort = yield* mkSort(entry.type[2]);
-				return Build.var_(nameAt(yield* names.ask(), variable.lvl), sort);
+				return Build.var_(nameAt(yield* names.ask(), variable.lvl), sort, variable.lvl);
 			}
 			return yield* term(definition);
 		})
@@ -318,6 +348,10 @@ export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 			return Build.const_(name, sort);
 		})
 		.with({ type: "External" }, function* (e) {
+			const indexed = yield* foreign(e);
+			if (indexed) {
+				return indexed;
+			}
 			if (e.args.length !== e.arity) {
 				throw new Error("External with wrong arity in logical formulas");
 			}
@@ -431,14 +465,14 @@ export const scope = function* <A>(name: string, binder: EB.Binder, annotation: 
 };
 
 /* The annotation is read in the binder's outer scope; its refinement is translated inside that binder. */
-export const bindings = function* (name: string, annotation: NF.Value): Verification<Hypothesis[]> {
+export const bindings = function* (name: string, annotation: NF.Value, level?: number): Verification<Hypothesis[]> {
 	const ctx = yield* reader.ask();
 	return yield* match(yield* NF.view(annotation))
 		.with(NF.View.Sealed({ type: "Existential" }), function* ({ value: ex }): Verification<Hypothesis[]> {
 			const existential = yield* supply.freshFrom(ex.variable);
 			const inner = yield* reader.local(
 				() => ex.body.ctx,
-				scope(existential, { type: "Pi", variable: ex.variable }, ex.annotation, bindings(name, ex.body.value)),
+				scope(existential, { type: "Pi", variable: ex.variable }, ex.annotation, bindings(name, ex.body.value, level)),
 			);
 			const outer = yield* reader.local(() => ex.body.ctx, bindings(existential, ex.annotation));
 			return [...outer, ...inner];
@@ -456,11 +490,11 @@ export const bindings = function* (name: string, annotation: NF.Value): Verifica
 					return yield* formula(applied);
 				})(),
 			);
-			return [{ binder: { name, sort }, premise: phi }];
+			return [{ binder: { name, sort, level }, premise: phi }];
 		})
 		.otherwise(function* () {
 			const sort = yield* mkSort(annotation);
-			return [{ binder: { name, sort } }];
+			return [{ binder: { name, sort, level } }];
 		});
 };
 

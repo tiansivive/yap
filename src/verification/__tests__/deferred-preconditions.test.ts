@@ -71,7 +71,7 @@ describe("Deferred verification constraints", () => {
 			body: {
 				tag: "Atom",
 				op: "=",
-				args: [{ tag: "App", head: "$state.live", args: [Build.var_(state.name, state.sort), { tag: "Const", name: "Fetch" }] }, Build.bool(true)],
+				args: [{ tag: "App", head: "$state.live", args: [Build.var_(state.name, state.sort, state.level), { tag: "Const", name: "Fetch" }] }, Build.bool(true)],
 			},
 		});
 		expect(inferred.find(p => p.params[0]?.sort.tag === "String")?.body).toEqual(Build.true_());

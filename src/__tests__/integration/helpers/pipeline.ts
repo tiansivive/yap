@@ -11,6 +11,7 @@ import * as GRAM from "@yap/gram";
 import * as E from "fp-ts/lib/Either";
 import * as O from "fp-ts/lib/Option";
 import * as Rec from "fp-ts/lib/Record";
+import * as S from "fp-ts/lib/State";
 import { ARITIES } from "../../../lowering/shared/primops";
 import type { Module } from "../../../lowering/mir";
 import * as MIR from "../../../lowering/pretty";
@@ -21,7 +22,7 @@ import { print as printC } from "../../../Codegen/v2/c/print";
 import { emit as emitErl } from "../../../Codegen/v2/erlang/emit";
 import { print as printErl } from "../../../Codegen/v2/erlang/print";
 import { VerificationServiceV2 } from "../../../verification/V2/service";
-import type { VerificationArtefacts } from "../../../verification/V2/types";
+import type { Inference } from "../../../verification/V2/infer";
 import { Build } from "../../../verification/solver/ivl/build";
 import { Print as IVLPrint } from "../../../verification/solver/ivl/print";
 import { Solver } from "../../../verification/solver/v2/solver";
@@ -52,7 +53,7 @@ const pipeline = (
 	ctx: EB.Context,
 	registry: Metas.Registry,
 	binder?: string,
-): Pick<Required<DeclarationResult>, "stages" | "errors"> => {
+): Pick<Required<DeclarationResult>, "stages" | "errors"> & { predicates: Metas.Registry } => {
 	const db = { deBruijn: false };
 	const disp = shown(ctx, registry);
 
@@ -76,25 +77,25 @@ const pipeline = (
 			.otherwise(() => svc.check(tm, ty, ctx, registry));
 		return answer;
 	});
-	const artefacts = E.map((a: VerificationArtefacts | Eff.Aborted<M.Err>) => (Eff.failed(a) ? O.none : O.some(a)))(verified);
+	const artefacts = E.map((a: Inference | Eff.Aborted<M.Err>) => (Eff.failed(a) ? O.none : O.some(a)))(verified);
 	const ivl = E.chain(
 		O.fold(
 			() => E.right<string, string>(""),
-			(a: VerificationArtefacts) => safe(() => IVLPrint.formula(a.vc)),
+			(a: Inference) => safe(() => IVLPrint.formula(a.vc)),
 		),
 	)(artefacts);
 	const validity = E.chain(
 		O.fold(
 			() => E.right<string, string>(""),
-			(a: VerificationArtefacts) => safe(() => Validity.display(Validity.check(a.vc))),
+			(a: Inference) => safe(() => Validity.display(a.validity)),
 		),
 	)(artefacts);
 	const solverTrace = E.chain(
 		O.fold(
 			() => E.right<string, string>(""),
-			(a: VerificationArtefacts) =>
+			(a: Inference) =>
 				safe(() => {
-					const checked = Solver.run(a.vc);
+					const checked = Solver.run(a.vc, a.assignment);
 					return Replay.replay({
 						formula: IVLPrint.formula(a.vc),
 						steps: checked.steps,
@@ -122,23 +123,32 @@ const pipeline = (
 
 	const results = { elaborated, type, normalized, ivl, validity, solverTrace, gram, mir, codegenJS, codegenC, codegenErlang };
 
-	return { stages: Rec.map(get)(results), errors: Rec.filterMap(O.getLeft)(results) };
+	const predicates = O.toUndefined(O.flatten(O.fromEither(artefacts)))?.predicates ?? Metas.empty;
+	return { stages: Rec.map(get)(results), errors: Rec.filterMap(O.getLeft)(results), predicates };
 };
 
 /** Runs the downstream stages over one elaborated declaration; an elaboration failure is recorded against the elaborated stage. */
-const staged = (decl: Mod.Declaration): DeclarationResult => {
-	const { name, kind, elaborated } = decl;
+const staged =
+	(decl: Mod.Declaration): S.State<Metas.Registry, DeclarationResult> =>
+	prior => {
+		const { name, kind, elaborated } = decl;
 
-	if (elaborated === undefined) {
-		return { name, kind, errors: decl.error === undefined ? {} : { elaborated: decl.error } };
-	}
+		if (elaborated === undefined) {
+			return [{ name, kind, errors: decl.error === undefined ? {} : { elaborated: decl.error } }, prior];
+		}
 
-	const { tm, ty, ctx, registry } = elaborated;
+		const { tm, ty, ctx, registry } = elaborated;
 
-	return { name, kind, ...pipeline(tm, ty, ctx, registry, kind === "let" ? name : undefined) };
-};
+		const { predicates, ...result } = pipeline(tm, ty, ctx, { ...registry, ...prior }, kind === "let" ? name : undefined);
+		return [
+			{ name, kind, ...result },
+			{ ...prior, ...predicates },
+		];
+	};
 
-export const runScript = (source: string): ScriptResult => ({ declarations: Mod.elaborateModule(source).declarations.map(staged) });
+export const runScript = (source: string): ScriptResult => ({
+	declarations: S.evaluate(Metas.empty)(S.traverseArray(staged)(Mod.elaborateModule(source).declarations)),
+});
 
 /**
  * Snapshots each stage to its own file under `__snapshots__/stages/<test file>/<test name>/`, so a

@@ -9,6 +9,17 @@ const Verdict = {
 };
 
 describe("Language Tour — Refinement Types", () => {
+	test("carries inferred preconditions to later declarations", () => {
+		const result = runScript(String.raw`
+			let below: (n: Num) -> (x: Num [| \v -> v < n |]) -> Num = \n x -> x;
+			let f = \n x -> below n x;
+			let good = f 10 7;
+			let bad = f 5 7;`);
+		expect(Verdict.validity(result, "f")).toBe("valid");
+		expect(Verdict.validity(result, "good")).toBe("valid");
+		expect(Verdict.validity(result, "bad")).toBe("invalid");
+	});
+
 	test("basic refinements", async () => {
 		const result = runScript(`
 let Nat: Type = Num [| \\n -> n >= 0 |];

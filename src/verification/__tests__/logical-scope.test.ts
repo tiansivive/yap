@@ -91,14 +91,17 @@ describe("Logical binder identities", () => {
 		const { answer } = run(ctx, {}, function* () {
 			const combined = yield* meet(left, right);
 			assert(combined.type === "Modal");
-			const predicate = yield* NF.reduce(combined.modalities.liquid, NF.Constructors.Rigid(ctx.env.length), "Explicit");
-			const actual = yield* scope("v", { type: "Pi", variable: "v" }, num, formula(predicate));
+			const opened = function* () {
+				const predicate = yield* NF.reduce(combined.modalities.liquid, NF.Constructors.Rigid(ctx.env.length), "Explicit");
+				return yield* formula(predicate);
+			};
+			const actual = yield* scope("v", { type: "Pi", variable: "v" }, num, opened());
 			const earlier = captured ? yield* term(NF.Constructors.Rigid(0)) : Build.num(0, Build.Real);
 			const later = yield* term(NF.Constructors.Rigid(ctx.env.length - 1));
 			return { actual, earlier, later };
 		});
 		assert(!Eff.failed(answer));
-		const value = Build.var_("v", Build.Real);
+		const value = Build.var_("v", Build.Real, ctx.env.length);
 
 		expect(answer.actual).toEqual(Build.and(Build.atom(">", value, answer.earlier), Build.atom(">", value, answer.later)));
 	});
@@ -138,7 +141,7 @@ describe("Logical binder identities", () => {
 		const second = first.body;
 		assert(second.body.tag === "Implies");
 
-		expect(second.body.left).toEqual(Build.atom("=", Build.var_(second.binders[0].name, Build.Real), Build.var_(first.binders[0].name, Build.Real)));
+		expect(second.body.left).toEqual(Build.atom("=", Build.var_(second.binders[0].name, Build.Real, 1), Build.var_(first.binders[0].name, Build.Real, 0)));
 		expect(Validity.check(answer.vc).tag).toBe("valid");
 	});
 });

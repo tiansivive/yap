@@ -1,5 +1,5 @@
 // Direct Horn inference assigns each concrete goal to the innermost assumed predicate
-// whose formal parameters can express it. IVL = Intermediate Verification Language.
+// that can express it in its creation scope. IVL = Intermediate Verification Language.
 // https://github.com/tiansivive/z-yap/blob/main/zettels/refinement-inference.md
 
 import * as O from "fp-ts/lib/Option";
@@ -26,7 +26,7 @@ export const solve = (constraints: readonly Constraint[]): Assignment =>
 		entries => new Map(entries),
 	);
 
-export type Assumption = { kappa: IVL.Kappa; params: IVL.Binder[] };
+export type Assumption = { kappa: IVL.Kappa; params: IVL.Binder[]; level?: number };
 export type Scope = { binders: readonly IVL.Binder[]; assumptions: readonly Assumption[]; guards: readonly IVL.Formula[] };
 export type Constraint = Scope & { goal: IVL.Formula };
 export type Predicate = { params: IVL.Binder[]; body: IVL.Formula };
@@ -35,7 +35,8 @@ export type Assignment = ReadonlyMap<IVL.Kappa, Predicate>;
 type Definition = { tag: "Definition"; kappa: IVL.Kappa; predicate: Predicate };
 type Use = Definition | { tag: "Open"; kappa: IVL.Kappa } | { tag: "Goal"; kappa: IVL.Kappa };
 
-const requirements = ({ binders, assumptions, guards, goal }: Constraint): O.Option<Use[]> => {
+const requirements = (clause: Constraint): O.Option<Use[]> => {
+	const { binders, assumptions, guards, goal } = clause;
 	if (guards.some(isMatching(Patterns.Formula.False))) {
 		return O.some([]);
 	}
@@ -61,8 +62,8 @@ const requirements = ({ binders, assumptions, guards, goal }: Constraint): O.Opt
 		)
 		.when(
 			g => scoped(g, bound),
-			g => {
-				const selected = innermost(candidates, guards, g);
+			() => {
+				const selected = innermost(candidates, clause);
 				return O.some(selected ? [...definitions, selected] : open());
 			},
 		)
@@ -85,18 +86,23 @@ const ignoreOrigin = (left: unknown, right: unknown): boolean | undefined =>
 		? isEqualWith(omit(left, "origin"), omit(right, "origin"), ignoreOrigin)
 		: undefined;
 
-const innermost = (candidates: Assumption[], guards: readonly IVL.Formula[], goal: IVL.Formula): Definition | undefined =>
-	candidates.reduceRight<Definition | undefined>((selected, { kappa, params }) => {
+const innermost = (candidates: Assumption[], clause: Constraint): Definition | undefined =>
+	candidates.reduceRight<Definition | undefined>((selected, candidate) => {
 		if (selected) {
 			return selected;
 		}
-		const body = abstract(params, guards, goal);
-		return body && { tag: "Definition", kappa, predicate: { params, body } };
+		const body = abstract(candidate, clause);
+		return body && { tag: "Definition", kappa: candidate.kappa, predicate: { params: candidate.params, body } };
 	}, undefined);
 
-const abstract = (params: IVL.Binder[], guards: readonly IVL.Formula[], goal: IVL.Formula): IVL.Formula | undefined => {
-	const accepts = (v: IVL.Binder) => params.some(p => sameBinder(p, v));
-	if (!scoped(goal, accepts)) {
+const abstract = ({ params, level = 0 }: Assumption, { binders, guards, goal }: Constraint): IVL.Formula | undefined => {
+	const formal = (v: IVL.Binder) => params.some(p => sameBinder(p, v));
+	// A match witness can share a level with a lexical binding in the branch.
+	const outer = (v: IVL.Binder) => v.level !== undefined && v.level < level && binders.some(b => b.level === v.level && sameBinder(b, v));
+	const accepts = (v: IVL.Binder) => formal(v) || outer(v);
+	// Keep a requirement such as live s Fetch on s when a later argument is in scope.
+	const onlyOuter = scoped(goal, outer) && !scoped(goal, () => false);
+	if (onlyOuter || !scoped(goal, accepts)) {
 		return undefined;
 	}
 	// A local equality v = key admits every key when v occurs only in this guard.
@@ -132,7 +138,7 @@ const term = (t: IVL.Term, accepts: (v: IVL.Binder) => boolean): boolean =>
 		.with(Patterns.Term.Num, Patterns.Term.Str, Patterns.Term.Bool, Patterns.Term.Const, () => true)
 		.otherwise(() => false);
 
-const spine = (params: IVL.Binder[]) => params.map(p => Build.var_(p.name, p.sort));
+const spine = (params: IVL.Binder[]) => params.map(p => Build.var_(p.name, p.sort, p.level));
 
 const combine = (uses: Use[]): [IVL.Kappa, Predicate][] => {
 	const definitions = uses.filter(u => isMatching({ tag: "Definition" }, u)).map(d => d.predicate);

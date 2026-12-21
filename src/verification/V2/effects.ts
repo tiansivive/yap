@@ -173,7 +173,7 @@ export const state = Eff.reader<NF.Value, "VC.State">("VC.State");
 export const definitions = Eff.reader<ReadonlyMap<number, NF.Value>, "VC.Definitions">("VC.Definitions");
 
 export const hypotheses = Eff.reader<Horn.Scope, "VC.Hypotheses">("VC.Hypotheses");
-const constraints = Eff.writer(getMonoid<Horn.Constraint>());
+export const constraints = Eff.writer(getMonoid<Horn.Constraint>());
 
 export type Hypothesis = { binder: IVL.Binder; premise?: IVL.Formula };
 
@@ -183,7 +183,7 @@ const classify = (premise: IVL.Formula): E.Either<IVL.Formula, Horn.Assumption> 
 	pipe(
 		premise,
 		E.fromPredicate((p: IVL.Formula): p is P.narrow<IVL.Formula, typeof Assumed> => isMatching(Assumed, p), identity),
-		E.map(({ args: [{ kappa, spine }] }) => ({ kappa, params: spine.map(({ name, sort }) => ({ name, sort })) })),
+		E.map(({ args: [{ kappa, spine }] }) => ({ kappa, params: spine.map(({ name, sort, level }) => ({ name, sort, level })) })),
 	);
 
 export const VC = {
@@ -200,7 +200,9 @@ export const VC = {
 		},
 	require: function* (goal: IVL.Formula): Verification<IVL.Formula> {
 		const scope = yield* hypotheses.ask();
-		yield* constraints.tell(conjuncts(goal).map(part => ({ ...scope, goal: part })));
+		const registry = yield* Metas.registry.get();
+		const assumptions = scope.assumptions.map(a => ({ ...a, level: Metas.lookup(registry, a.kappa)?.meta.lvl }));
+		yield* constraints.tell(conjuncts(goal).map(part => ({ ...scope, assumptions, goal: part })));
 		return goal;
 	},
 };

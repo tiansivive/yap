@@ -59,7 +59,7 @@ describe("Retained definitions in translation", () => {
 
 		expect(answer.first).toEqual(Build.atom("=", Build.arith("+", r, Build.num(2, Build.Real), Build.Real), r));
 		expect(answer.second).toEqual(Build.atom("=", Build.arith("+", r, Build.num(3, Build.Real), Build.Real), r));
-		expect(answer.ordinary).toEqual(Build.var_("ordinary", Build.Real));
+		expect(answer.ordinary).toEqual(Build.var_("ordinary", Build.Real, 1));
 	});
 });
 

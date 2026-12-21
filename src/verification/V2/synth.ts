@@ -1,4 +1,4 @@
-import { match, P } from "ts-pattern";
+import { isMatching, match, P } from "ts-pattern";
 import assert from "node:assert";
 
 import * as EB from "@yap/elaboration";
@@ -6,7 +6,7 @@ import * as NF from "@yap/elaboration/normalization";
 import * as Metas from "@yap/elaboration/shared/metas";
 import * as Row from "@yap/shared/rows";
 import * as Q from "@yap/shared/modalities/multiplicity";
-import { primopMapping } from "@yap/shared/lib/primitives";
+import { primopMapping, PrimOps } from "@yap/shared/lib/primitives";
 
 import type { IVL } from "../solver/ivl/types";
 import { Build } from "../solver/ivl/build";
@@ -14,6 +14,7 @@ import type { SynthResult, VerificationArtefacts } from "./types";
 import { reader, logger, state, State, obligations, supply, hypotheses, VC, type Verification } from "./effects";
 import { noCapture } from "./utils/context";
 import { wrapPsiRequirement, extractModalities, selfify } from "./utils/refinements";
+import { infer } from "./infer";
 import { check } from "./check";
 import { formula, live, bindings, quantify, scope } from "./logic/translate";
 
@@ -137,7 +138,7 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 			const binder = { type: "Psi", variable: binding.variable, annotation: NF.State, requirement } as const;
 			const annotation = wrapPsiRequirement(binder);
 			const name = yield* supply.freshFrom(binding.variable);
-			const entries = yield* bindings(name, annotation);
+			const entries = yield* bindings(name, annotation, ctx.env.length);
 			const [bodyType, artefacts] = yield* hypotheses.local(VC.extend(...entries), scope(name, binder, annotation, synth(body)));
 			const quoted = yield* NF.quote(ctx.env.length + 1, bodyType);
 			const type = match(yield* NF.view(bodyType))
@@ -212,26 +213,25 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 								}
 							})
 							.otherwise(function* () {});
-						const domain = wrapPsiRequirement(psi.binder);
+						const requirement = psi.binder.requirement;
+						const known = requirement && isMatching(NF.View.Sealed(NF.Patterns.Lambda), yield* NF.view(requirement));
+						const domain = known ? psi.binder.annotation : wrapPsiRequirement(psi.binder);
 						const artefacts = yield* reader.local(_ => ctx, check(arg, domain));
 						const value = yield* reader.local(_ => ctx, NF.evaluate(arg));
 						const out = yield* NF.apply(psi.binder, psi.closure, value);
-						return [out, artefacts] satisfies SynthResult;
+						if (!known) {
+							return [out, artefacts] satisfies SynthResult;
+						}
+						const required = yield* NF.reduce(requirement, value, "Explicit");
+						const vc = yield* VC.require(yield* formula(required));
+						return [out, { vc: Build.and(artefacts.vc, vc) }] satisfies SynthResult;
 					})
 					.with(NF.View.Sealed(NF.Patterns.Pi), function* ({ value: pi }) {
 						const { vc, nf } = yield* reader.local(_ => ctx, check(arg, pi.binder.annotation));
 
 						const evaluatedArg = yield* reader.local(_ => ctx, NF.evaluate(arg));
-						// TODO: investigate observing through `view`. This tests for an opaque argument, which needs a sealed neutral
-						// told apart from a plain value; `view` classifies both as Sealed.
-						const appliedArg = match(NF.unglue(evaluatedArg))
-							.with(
-								{ type: "Neutral" },
-								neutral => neutral.value.type !== "Var",
-								() => NF.Constructors.Rigid(localCtx.env.length),
-							)
-							.otherwise(() => evaluatedArg);
-						const out = yield* NF.apply(pi.binder, pi.closure, appliedArg);
+						const result = yield* NF.apply(pi.binder, pi.closure, evaluatedArg);
+						const out = foreignCall(tm) ? yield* reader.local(() => ctx, selfify(tm, result)) : result;
 
 						return [NF.Constructors.Exists(pi.binder.variable, nf ?? pi.binder.annotation, { value: out, ctx: localCtx }), { vc }] satisfies SynthResult;
 					})
@@ -266,9 +266,9 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 				const outer = yield* reader.ask();
 				const name = yield* supply.freshFrom(current.variable);
 				const binder = { type: "Let", variable: current.variable } as const;
-				const artefacts = yield* scope(name, binder, current.annotation, check(current.value, current.annotation));
+				const artefacts = yield* scope(name, binder, current.annotation, infer(check(current.value, current.annotation)));
 				const retained = artefacts.nf ?? current.annotation;
-				const entries = yield* bindings(name, retained);
+				const entries = yield* bindings(name, retained, outer.env.length);
 				const [ty, restArtefacts] = yield* hypotheses.local(VC.extend(...entries), scope(name, binder, retained, recurse(rest)));
 				const quantified = yield* quantify(entries, restArtefacts.vc);
 				const existential = NF.Constructors.Exists(current.variable, retained, { ctx: outer, value: ty });
@@ -438,6 +438,7 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 			const payload = function* (type: NF.Value): Verification<VerificationArtefacts> {
 				return yield* match(yield* NF.view(type))
 					.with(NF.View.Sealed(NF.Patterns.Modal), ({ value }) => payload(value.value))
+					.with(NF.View.Sealed(NF.Patterns.Existential), ({ value }) => payload(value.body.value))
 					.with(NF.View.Sealed(NF.Patterns.Effect), ({ value: { func } }) => check(tm.payload, func.arg))
 					.otherwise(function* () {
 						throw new Error("Suspension requires an Effect carrier");
@@ -501,3 +502,7 @@ function toNFVariable(context: EB.Context, variable: EB.Variable): NF.Variable {
 			throw new Error("Unsupported variable in struct row synthesis");
 		});
 }
+
+// Retain the same logical identity for a foreign application at its definition and at its uses.
+const foreignCall = (tm: EB.Term): boolean =>
+	tm.type === "App" ? foreignCall(tm.func) : tm.type === "Var" && tm.variable.type === "Foreign" && !(tm.variable.name in PrimOps);

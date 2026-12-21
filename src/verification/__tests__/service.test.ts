@@ -145,13 +145,15 @@ describe("Verification scope", () => {
 	});
 
 	it("checks an expression in its elaborated scope", () => {
-		const vc = checked(String.raw`(\(input: Num) -> input);`);
+		const { validity } = verify(String.raw`(\(input: Num) -> input);`);
 
-		expect(Validity.check(vc).tag).toBe("valid");
+		expect(validity.tag).toBe("valid");
 	});
 });
 
-const checked = (source: string) => {
+const checked = (source: string) => verify(source).vc;
+
+const verify = (source: string) => {
 	const [{ name, kind, elaborated, error }] = elaborateModule(source).declarations;
 	assert(elaborated, error);
 	const { tm, ty, ctx, registry } = elaborated;
@@ -160,5 +162,5 @@ const checked = (source: string) => {
 		.with("let", () => svc.letdec(name, tm, ty, ctx, registry))
 		.otherwise(() => svc.check(tm, ty, ctx, registry));
 	assert(!Eff.failed(answer));
-	return answer.vc;
+	return answer;
 };

@@ -18,10 +18,10 @@ export const wrapPsiRequirement = (binder: NF.Binder): NF.Value =>
 	binder.type === "Psi" && binder.requirement ? NF.Constructors.Modal(binder.annotation, { quantity: Q.Many, liquid: binder.requirement }) : binder.annotation;
 
 /** Add predicate holes at the unrefined inputs of a callback. */
-export function* propagate(type: NF.Value): Verification<NF.Value> {
+export function* propagate(type: NF.Value, afterState = false): Verification<NF.Value> {
 	return yield* match(yield* NF.view(type))
 		.with(NF.View.Sealed(NF.Patterns.Modal), function* ({ value: modal }) {
-			const inner = yield* propagate(modal.value);
+			const inner = yield* propagate(modal.value, afterState);
 			// Propagation returns a first-order type by reference and rebuilds each callback.
 			if (inner === modal.value) {
 				return type;
@@ -39,13 +39,18 @@ export function* propagate(type: NF.Value): Verification<NF.Value> {
 			const requirement = binder.requirement ?? NF.Constructors.Flex(yield* EB.Liquid.hole(binder.annotation));
 			return yield* propagateBody({ ...binder, requirement }, closure);
 		})
-		.with(NF.View.Sealed(NF.Patterns.Pi), function* ({ value: { binder, closure } }) {
-			const domain = binder.annotation;
-			const annotation = isMatching(NF.View.Sealed(P.union(NF.Patterns.Modal, NF.Patterns.Psi, NF.Patterns.Pi)), yield* NF.view(domain))
-				? yield* propagate(domain)
-				: NF.Constructors.Modal(domain, { quantity: Q.Many, liquid: NF.Constructors.Flex(yield* EB.Liquid.hole(domain)) });
-			return yield* propagateBody({ ...binder, annotation }, closure);
-		})
+		// An explicit source arrow starts with Psi. A bare core Pi (e.g. a resumption) already specifies its domain.
+		.with(
+			NF.View.Sealed(NF.Patterns.Pi),
+			({ value }) => afterState || value.binder.icit === "Implicit",
+			function* ({ value: { binder, closure } }) {
+				const domain = binder.annotation;
+				const annotation = isMatching(NF.View.Sealed(P.union(NF.Patterns.Modal, NF.Patterns.Psi, NF.Patterns.Pi)), yield* NF.view(domain))
+					? yield* propagate(domain)
+					: NF.Constructors.Modal(domain, { quantity: Q.Many, liquid: NF.Constructors.Flex(yield* EB.Liquid.hole(domain)) });
+				return yield* propagateBody({ ...binder, annotation }, closure);
+			},
+		)
 		.otherwise(function* () {
 			return type;
 		});
@@ -54,7 +59,7 @@ export function* propagate(type: NF.Value): Verification<NF.Value> {
 function* propagateBody(binder: NF.Binder, closure: NF.Closure): Verification<NF.Value> {
 	const ctx = EB.bind(yield* reader.ask(), binder, binder.annotation);
 	const body = yield* NF.apply(binder, closure, ctx.env[0].nf);
-	const result = yield* reader.local(() => ctx, propagate(body));
+	const result = yield* reader.local(() => ctx, propagate(body, binder.type === "Psi"));
 	return NF.mk({ type: "Abs", binder, closure: yield* NF.closeVal(result) });
 }
 
@@ -69,7 +74,12 @@ export const selfify = function* (tm: EB.Term, ty: NF.Value): Verification<NF.Va
 
 	return yield* match(yield* NF.view(ty))
 		.with(NF.View.Sealed(NF.Patterns.Modal), function* ({ value: modal }) {
-			const liquid = NF.Constructors.Lambda("v", "Explicit", NF.Constructors.Closure(ctx, EB.DSL.and(yield* body(modal.modalities.liquid), self)), modal.value);
+			const liquid = NF.Constructors.Lambda(
+				"v",
+				"Explicit",
+				NF.Constructors.Closure(ctx, EB.DSL.and(yield* body(modal.modalities.liquid, modal.value), self)),
+				modal.value,
+			);
 			return NF.Constructors.Modal(modal.value, { quantity: modal.modalities.quantity, liquid });
 		})
 		.otherwise(function* () {
@@ -96,7 +106,7 @@ export const meet = function* (scrutineeTy: NF.Value, patternTy: NF.Value): Veri
 			const conjoined = NF.Constructors.Lambda(
 				"v",
 				"Explicit",
-				NF.Constructors.Closure(ctx, EB.DSL.and(yield* body(sm.modalities.liquid), yield* body(pm.modalities.liquid))),
+				NF.Constructors.Closure(ctx, EB.DSL.and(yield* body(sm.modalities.liquid, sm.value), yield* body(pm.modalities.liquid, pm.value))),
 				sm.value,
 			);
 
@@ -182,7 +192,8 @@ export const isFirstOrder = function* (ty: NF.Value): Verification<boolean> {
 		});
 };
 
-const body = function* (liquid: NF.Value): Verification<EB.Term> {
+const body = function* (liquid: NF.Value, domain: NF.Value): Verification<EB.Term> {
 	const lvl = (yield* reader.ask()).env.length;
-	return yield* NF.quote(lvl + 1, yield* NF.reduce(liquid, NF.Constructors.Rigid(lvl), "Explicit"));
+	const applied = yield* reader.local(c => EB.bind(c, { type: "Pi", variable: "v" }, domain), NF.reduce(liquid, NF.Constructors.Rigid(lvl), "Explicit"));
+	return yield* NF.quote(lvl + 1, applied);
 };

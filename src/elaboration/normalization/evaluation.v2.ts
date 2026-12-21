@@ -97,6 +97,12 @@ function* trampoline(mark: Mark): Evaluation<void> {
 	}
 }
 
+// The function and argument can each retain intermediate values in the same application.
+const afterRetained = (value: NF.Value, depth: number): number =>
+	match(value)
+		.with(NF.Patterns.Existential, ({ assumptions, body }) => afterRetained(body.value, Math.max(depth, ...[...assumptions.keys()].map(({ lvl }) => lvl + 1))))
+		.otherwise(() => depth);
+
 function* evaluateTerm(term: EB.Term): Evaluation<Machine<NF.Value>> {
 	const ctx = yield* NbE.Env.ask();
 	const { noInlineBindings, noReduceEliminations } = yield* NbE.Mode.ask();
@@ -313,7 +319,7 @@ function* evaluateTerm(term: EB.Term): Evaluation<Machine<NF.Value>> {
 					match(known)
 						.with(View.Blocked(), { value: NF.Patterns.Existential }, function* () {
 							yield* Stack.enter(yield* scope());
-							return yield* schedule.eval(arg);
+							return yield* NbE.ResidualScope.local(depth => afterRetained(known.value, depth), schedule.eval(arg));
 						})
 						.otherwise(() => schedule.eval(arg)),
 				)
