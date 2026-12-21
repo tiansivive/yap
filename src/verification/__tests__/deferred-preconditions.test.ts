@@ -26,15 +26,16 @@ describe("Deferred verification constraints", () => {
 		const upper = DSL.lt(DSL.x, DSL.int(10), "upper bound");
 		const goal = Build.andWithOrigin([lower, upper], "range");
 		const binder = { name: "x", sort: Build.Int };
-		const predicate = DSL.eq(Build.hole(1, [DSL.x]), Build.bool(true));
+		const predicate = DSL.eq(Build.hole(1, DSL.x), Build.bool(true));
 		const guard = DSL.gt(DSL.x, DSL.int(-1));
-		const applied = DSL.eq(Build.hole(2, [DSL.int(1)]), Build.bool(true));
+		const applied = DSL.eq(Build.hole(2, DSL.int(1)), Build.bool(true));
 		const premise = Build.and(predicate, guard, applied);
 		const { answer, constraints } = run(defaultContext, Metas.empty, () => hypotheses.local(VC.extend({ binder, premise }), VC.require(goal)));
 		expect(answer).toBe(goal);
+		const scope = { binders: [binder], assumptions: [{ kappa: 1, param: binder }], guards: [{ formula: guard }, { formula: applied }] };
 		expect(constraints).toEqual([
-			{ binders: [binder], assumptions: [{ kappa: 1, params: [binder] }], guards: [guard, applied], goal: { ...lower, origin: "range" } },
-			{ binders: [binder], assumptions: [{ kappa: 1, params: [binder] }], guards: [guard, applied], goal: upper },
+			{ ...scope, goal: { ...lower, origin: "range" } },
+			{ ...scope, goal: upper },
 		]);
 	});
 
@@ -65,16 +66,16 @@ describe("Deferred verification constraints", () => {
 		assert(answer.vc.tag === "Forall");
 		const [state] = answer.vc.binders;
 		const inferred = [...assignment.values()];
-		const psi = inferred.find(p => p.params[0]?.name === state.name);
+		const psi = inferred.find(p => p.param.name === state.name);
 		expect(psi).toMatchObject({
-			params: [state],
+			param: state,
 			body: {
 				tag: "Atom",
 				op: "=",
 				args: [{ tag: "App", head: "$state.live", args: [Build.var_(state.name, state.sort, state.level), { tag: "Const", name: "Fetch" }] }, Build.bool(true)],
 			},
 		});
-		expect(inferred.find(p => p.params[0]?.sort.tag === "String")?.body).toEqual(Build.true_());
+		expect(inferred.find(p => p.param.sort.tag === "String")?.body).toEqual(Build.true_());
 		expect(assignment.size).toBe(2);
 	});
 });

@@ -13,29 +13,25 @@ import { Solver } from "../solver/v2/solver";
 import { Validity } from "../validity";
 
 describe("Open predicate translation", () => {
-	it("keeps a predicate's ordered spine inside an ordinary application", () => {
+	it("keeps a predicate's argument inside an ordinary application", () => {
 		const ctx = mkCtx();
 		const { answer } = run(ctx, {}, function* () {
 			const bool = EB.DSL.type("Bool");
 			const unary = EB.Constructors.Pi("x", "Explicit", bool, bool);
-			const binary = EB.Constructors.Pi("y", "Explicit", bool, unary);
-			const predicate = yield* EB.freshMeta(ctx.env.length, yield* NF.evaluate(binary), "Predicate");
-			const first = yield* NF.reduce(NF.Constructors.Flex(predicate), yield* NF.evaluate(EB.DSL.bool(true)), "Explicit");
-			const applied = yield* NF.reduce(first, yield* NF.evaluate(EB.DSL.bool(false)), "Explicit");
+			const predicate = yield* EB.Liquid.hole(yield* NF.evaluate(bool));
+			const applied = yield* NF.reduce(NF.Constructors.Flex(predicate), yield* NF.evaluate(EB.DSL.bool(true)), "Explicit");
 			const f = NF.Constructors.Rigid(ctx.env.length);
 			const result = yield* scope("f", { type: "Pi", variable: "f" }, yield* NF.evaluate(unary), term(NF.Constructors.App(f, applied, "Explicit")));
 			return { result, predicate };
 		});
 		assert(!Eff.failed(answer));
 		const { result, predicate } = answer;
-		expect(result).toEqual(
-			Build.select(Build.var_("f", Build.fn([Build.Bool], Build.Bool), 0), Build.hole(predicate.val, [Build.bool(true), Build.bool(false)]), Build.Bool),
-		);
+		expect(result).toEqual(Build.select(Build.var_("f", Build.fn([Build.Bool], Build.Bool), 0), Build.hole(predicate.val, Build.bool(true)), Build.Bool));
 	});
 
 	it("reports the blocking predicate when the concrete solver receives an open formula", () => {
 		const predicateId = 7;
-		const hole = Build.hole(predicateId, [Build.bool(false)]);
+		const hole = Build.hole(predicateId, Build.bool(false));
 		const x = Build.var_("x", Build.Bool);
 		const open = Build.atom("=", x, hole);
 		const row = Build.row(Build.rowExtend("field", Build.prop(open), Build.rowEmpty), Build.Row);
@@ -47,9 +43,9 @@ describe("Open predicate translation", () => {
 		const kappa = 7;
 		const param = { name: "x", sort: Build.Int };
 		const positive = Build.atom(">", Build.var_(param.name, param.sort), Build.num(0, Build.Int));
-		const assignment = new Map([[kappa, { params: [param], body: positive }]]);
+		const assignment = new Map([[kappa, { param, body: positive }]]);
 		const wrapped = (arg: IVL.Term) => Build.app("f", [Build.num(3, Build.Int), arg], Build.Int);
-		const input = Build.hole(kappa, [Build.num(-1, Build.Int)]);
+		const input = Build.hole(kappa, Build.num(-1, Build.Int));
 		const formula = Build.atom("=", wrapped(input), wrapped(Build.bool(false)));
 		expect(Validity.check(formula, assignment).tag).toBe("valid");
 		expect(Validity.check(formula).tag).toBe("unknown");
@@ -80,7 +76,7 @@ describe("Open predicate translation", () => {
 			const [predicate] = right.args;
 			assert(bound.tag === "Var" && predicate.tag === "Hole");
 			expect(clause.binders[0].name).toBe(bound.name);
-			expect(predicate.spine).toEqual([bound]);
+			expect(predicate.arg).toEqual(bound);
 			expect(Print.term(predicate)).toBe(`κ${predicate.kappa}(${bound.name})`);
 			return [{ argument: argument.value, binder: bound.name, kappa: predicate.kappa }];
 		});

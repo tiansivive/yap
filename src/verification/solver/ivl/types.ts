@@ -12,7 +12,10 @@ export namespace IVL {
 	export type RowTerm = { tag: "Empty" } | { tag: "Extend"; label: string; value: Term; rest: RowTerm } | { tag: "Var"; name: string };
 
 	export type Kappa = number;
-	export type Hole = { tag: "Hole"; kappa: Kappa; spine: Term[] };
+	export type Hole = { tag: "Hole"; kappa: Kappa; arg: Term };
+
+	// Horn keeps the complete application. Solver preparation projects its logical arguments.
+	export type App = { tag: "App"; head: string; args: Term[]; sort: Sort; erased?: number[] };
 
 	export type Term =
 		| Hole
@@ -22,7 +25,7 @@ export namespace IVL {
 		| { tag: "Bool"; value: boolean }
 		| { tag: "Str"; value: string }
 		| { tag: "Arith"; op: ArithOp; args: [Term, Term]; sort: NumSort }
-		| { tag: "App"; head: string; args: Term[]; sort: Sort }
+		| App
 		| { tag: "Select"; array: Term; index: Term; sort: Sort }
 		| { tag: "Row"; row: RowTerm; sort: Sort }
 		| { tag: "Prop"; value: Formula };

@@ -7,12 +7,11 @@ import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
 import { getMonoid, partitionMap } from "fp-ts/Array";
 import * as E from "fp-ts/Either";
-import { identity, pipe } from "fp-ts/function";
 import * as Horn from "../horn";
 import { Patterns } from "../solver/ivl/patterns";
 import type { IVL } from "../solver/ivl/types";
 import type { Obligation } from "./types";
-import { isMatching, match, P } from "ts-pattern";
+import { match, P } from "ts-pattern";
 
 /*
  * The verification row. Metacontext state solutions, reader
@@ -177,25 +176,26 @@ export const constraints = Eff.writer(getMonoid<Horn.Constraint>());
 
 export type Hypothesis = { binder: IVL.Binder; premise?: IVL.Formula };
 
-const Assumed = { ...Horn.Positive, args: [{ ...Patterns.Term.Hole, spine: P.array(Patterns.Term.Var) }, Horn.Positive.args[1]] } as const;
+const Assumed = { ...Horn.Positive, args: [{ ...Patterns.Term.Hole, arg: Patterns.Term.Var }, Horn.Positive.args[1]] } as const;
 
-const classify = (premise: IVL.Formula): E.Either<IVL.Formula, Horn.Assumption> =>
-	pipe(
-		premise,
-		E.fromPredicate((p: IVL.Formula): p is P.narrow<IVL.Formula, typeof Assumed> => isMatching(Assumed, p), identity),
-		E.map(({ args: [{ kappa, spine }] }) => ({ kappa, params: spine.map(({ name, sort, level }) => ({ name, sort, level })) })),
-	);
+const classify = (guard: Horn.Guard): E.Either<Horn.Guard, Horn.Assumption> =>
+	match(guard.formula)
+		.with(Assumed, ({ args: [{ kappa, arg }] }) => {
+			const { tag: _, ...param } = arg;
+			return E.right({ kappa, param });
+		})
+		.otherwise(() => E.left(guard));
 
 export const VC = {
 	extend:
 		(...entries: Hypothesis[]) =>
 		(scope: Horn.Scope): Horn.Scope => {
-			const premises = entries.flatMap(({ premise }) => (premise ? conjuncts(premise) : []));
-			const { left: guards, right: assumptions } = partitionMap(classify)(premises);
+			const premises = entries.flatMap(({ binder, premise }) => (premise ? conjuncts(premise) : []).map(formula => ({ formula, declaredAt: binder.level })));
+			const { left: guards, right: assumptions } = partitionMap(classify)(premises.filter(p => p.formula.tag !== "True"));
 			return {
 				binders: [...scope.binders, ...entries.map(entry => entry.binder)],
 				assumptions: [...scope.assumptions, ...assumptions],
-				guards: [...scope.guards, ...guards.filter(p => !isMatching(Patterns.Formula.True, p))],
+				guards: [...scope.guards, ...guards],
 			};
 		},
 	require: function* (goal: IVL.Formula): Verification<IVL.Formula> {
@@ -212,7 +212,7 @@ const conjuncts = (formula: IVL.Formula, inherited?: string): IVL.Formula[] =>
 		.with(Patterns.Formula.And, ({ values, origin }) => values.flatMap(value => conjuncts(value, origin ?? inherited)))
 		.otherwise(f => [f.origin === undefined && inherited !== undefined ? { ...f, origin: inherited } : f]);
 
-const heads = { empty: "$empty", insert: "$insert" } as const;
+const heads = { empty: "$empty", insert: "$insert", live: "$state.live" } as const;
 
 export const State = {
 	heads,

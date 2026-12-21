@@ -31,7 +31,7 @@ export namespace Build {
 	export const rowVar = (name: string): IVL.RowTerm => ({ tag: "Var", name });
 
 	// --- Terms ---
-	export const hole = (kappa: IVL.Kappa, spine: IVL.Term[] = []): IVL.Hole => ({ tag: "Hole", kappa, spine });
+	export const hole = (kappa: IVL.Kappa, arg: IVL.Term): IVL.Hole => ({ tag: "Hole", kappa, arg });
 	export const var_ = (name: string, sort: IVL.Sort, level?: number): IVL.Term => ({ tag: "Var", name, sort, level });
 	export const const_ = (name: string, sort: IVL.Sort): IVL.Term => ({ tag: "Const", name, sort });
 	export const num = (value: string | number, sort: IVL.NumSort): IVL.Term => ({ tag: "Num", value: value.toString(), sort });
@@ -43,7 +43,8 @@ export namespace Build {
 		args: [left, right],
 		sort,
 	});
-	export const app = (head: string, args: IVL.Term[], sort: IVL.Sort): IVL.Term => ({ tag: "App", head, args, sort });
+	export const app = (head: string, args: IVL.Term[], sort: IVL.Sort, erased?: number[]): IVL.App => ({ tag: "App", head, args, sort, erased });
+	export const logical = ({ args, erased }: IVL.App) => (erased ? args.filter((_, i) => !erased.includes(i)) : args);
 	export const select = (array: IVL.Term, index: IVL.Term, sort: IVL.Sort): IVL.Term => ({ tag: "Select", array, index, sort });
 	export const row = (r: IVL.RowTerm, sort: IVL.Sort): IVL.Term => ({ tag: "Row", row: r, sort });
 	export const prop = (value: IVL.Formula): IVL.Term => ({ tag: "Prop", value });

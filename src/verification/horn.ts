@@ -26,23 +26,25 @@ export const solve = (constraints: readonly Constraint[]): Assignment =>
 		entries => new Map(entries),
 	);
 
-export type Assumption = { kappa: IVL.Kappa; params: IVL.Binder[]; level?: number };
-export type Scope = { binders: readonly IVL.Binder[]; assumptions: readonly Assumption[]; guards: readonly IVL.Formula[] };
+export type Assumption = { kappa: IVL.Kappa; param: IVL.Binder; level?: number };
+export type Guard = { formula: IVL.Formula; declaredAt?: number };
+export type Scope = { binders: readonly IVL.Binder[]; assumptions: readonly Assumption[]; guards: readonly Guard[] };
 export type Constraint = Scope & { goal: IVL.Formula };
-export type Predicate = { params: IVL.Binder[]; body: IVL.Formula };
+export type Predicate = { param: IVL.Binder; body: IVL.Formula };
 export type Assignment = ReadonlyMap<IVL.Kappa, Predicate>;
 
 type Definition = { tag: "Definition"; kappa: IVL.Kappa; predicate: Predicate };
 type Use = Definition | { tag: "Open"; kappa: IVL.Kappa } | { tag: "Goal"; kappa: IVL.Kappa };
 
 const requirements = (clause: Constraint): O.Option<Use[]> => {
-	const { binders, assumptions, guards, goal } = clause;
+	const { binders, assumptions, goal } = clause;
+	const guards = clause.guards.map(g => g.formula);
 	if (guards.some(isMatching(Patterns.Formula.False))) {
 		return O.some([]);
 	}
 	const bound = (v: IVL.Binder) => binders.some(b => sameBinder(b, v));
-	const candidates = assumptions.filter(({ params }) => params.every(bound) && distinct(params));
-	const definitions: Definition[] = candidates.map(({ kappa, params }) => ({ tag: "Definition", kappa, predicate: { params, body: Build.true_() } }));
+	const candidates = assumptions.filter(({ param }) => bound(param));
+	const definitions: Definition[] = candidates.map(({ kappa, param }) => ({ tag: "Definition", kappa, predicate: { param, body: Build.true_() } }));
 	const wellScoped = distinct(binders) && candidates.length === assumptions.length && guards.every(g => scoped(g, bound));
 	const open = (): Use[] => candidates.map(({ kappa }) => ({ tag: "Open", kappa }));
 
@@ -56,10 +58,7 @@ const requirements = (clause: Constraint): O.Option<Use[]> => {
 			g => discharged(g, guards, candidates),
 			() => O.some(definitions),
 		)
-		.with(
-			Positive,
-			({ args: [hole] }): O.Option<Use[]> => (hole.spine.every(t => term(t, bound)) ? O.some<Use[]>([...open(), { tag: "Goal", kappa: hole.kappa }]) : O.none),
-		)
+		.with(Positive, ({ args: [hole] }): O.Option<Use[]> => (term(hole.arg, bound) ? O.some<Use[]>([...open(), { tag: "Goal", kappa: hole.kappa }]) : O.none))
 		.when(
 			g => scoped(g, bound),
 			() => {
@@ -76,7 +75,7 @@ const distinct = (binders: readonly IVL.Binder[]) => uniqBy(binders, b => b.name
 const discharged = (goal: IVL.Formula, guards: readonly IVL.Formula[], assumptions: readonly Assumption[]): boolean =>
 	guards.some(p => isEqualWith(p, goal, ignoreOrigin)) ||
 	match(goal)
-		.with(Positive, ({ args: [hole] }) => assumptions.some(({ kappa, params }) => hole.kappa === kappa && isEqual(hole.spine, spine(params))))
+		.with(Positive, ({ args: [hole] }) => assumptions.some(({ kappa, param }) => hole.kappa === kappa && isEqual(hole.arg, variable(param))))
 		.with({ tag: "Atom", op: "=" }, ({ args: [a, b] }) => isEqual(a, b) && scoped(goal, () => true))
 		.otherwise(() => false);
 
@@ -92,19 +91,21 @@ const innermost = (candidates: Assumption[], clause: Constraint): Definition | u
 			return selected;
 		}
 		const body = abstract(candidate, clause);
-		return body && { tag: "Definition", kappa: candidate.kappa, predicate: { params: candidate.params, body } };
+		return body && { tag: "Definition", kappa: candidate.kappa, predicate: { param: candidate.param, body } };
 	}, undefined);
 
-const abstract = ({ params, level = 0 }: Assumption, { binders, guards, goal }: Constraint): IVL.Formula | undefined => {
-	const formal = (v: IVL.Binder) => params.some(p => sameBinder(p, v));
+const abstract = ({ param, level = 0 }: Assumption, { binders, guards: premises, goal }: Constraint): IVL.Formula | undefined => {
 	// A match witness can share a level with a lexical binding in the branch.
 	const outer = (v: IVL.Binder) => v.level !== undefined && v.level < level && binders.some(b => b.level === v.level && sameBinder(b, v));
-	const accepts = (v: IVL.Binder) => formal(v) || outer(v);
+	const accepts = (v: IVL.Binder) => sameBinder(param, v) || outer(v);
 	// Keep a requirement such as live s Fetch on s when a later argument is in scope.
 	const onlyOuter = scoped(goal, outer) && !scoped(goal, () => false);
 	if (onlyOuter || !scoped(goal, accepts)) {
 		return undefined;
 	}
+	// A caller already satisfies the contracts of earlier binders. Branch and subtype
+	// premises belong to the use site, even when they mention only captured variables.
+	const guards = premises.filter(g => g.declaredAt === undefined || g.declaredAt >= level).map(g => g.formula);
 	// A local equality v = key admits every key when v occurs only in this guard.
 	const local = guards.filter(guard =>
 		match(guard)
@@ -138,25 +139,21 @@ const term = (t: IVL.Term, accepts: (v: IVL.Binder) => boolean): boolean =>
 		.with(Patterns.Term.Num, Patterns.Term.Str, Patterns.Term.Bool, Patterns.Term.Const, () => true)
 		.otherwise(() => false);
 
-const spine = (params: IVL.Binder[]) => params.map(p => Build.var_(p.name, p.sort, p.level));
+const variable = ({ name, sort, level }: IVL.Binder) => Build.var_(name, sort, level);
 
 const combine = (uses: Use[]): [IVL.Kappa, Predicate][] => {
 	const definitions = uses.filter(u => isMatching({ tag: "Definition" }, u)).map(d => d.predicate);
 	if (!definitions.length || uses.some(isMatching({ tag: "Open" }))) {
 		return [];
 	}
-	const { params } = definitions[0];
-	const signature = (p: Predicate) => p.params.map(v => v.sort);
-	const sorts = signature(definitions[0]);
-	if (!definitions.every(p => isEqual(signature(p), sorts))) {
+	const { param } = definitions[0];
+	if (!definitions.every(p => isEqual(p.param.sort, param.sort))) {
 		return [];
 	}
-	const args = spine(params);
-	const bodies = definitions
-		.filter(d => !isMatching(Patterns.Formula.True, d.body))
-		.map(d => Substitute.formula(d.body, new Map(d.params.map((p, i) => [p.name, args[i]]))));
+	const arg = variable(param);
+	const bodies = definitions.filter(d => !isMatching(Patterns.Formula.True, d.body)).map(d => Substitute.formula(d.body, new Map([[d.param.name, arg]])));
 	if (!bodies.length && uses.some(isMatching({ tag: "Goal" }))) {
 		return [];
 	}
-	return [[uses[0].kappa, { params, body: bodies.length === 1 ? bodies[0] : Build.and(...bodies) }]];
+	return [[uses[0].kappa, { param, body: bodies.length === 1 ? bodies[0] : Build.and(...bodies) }]];
 };

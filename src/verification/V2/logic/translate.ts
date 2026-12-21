@@ -2,6 +2,7 @@ import { match, P } from "ts-pattern";
 
 import * as Eff from "@yap/utils/effects";
 
+import type { Elimination } from "@yap/shared/implicitness";
 import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
 import * as Metas from "@yap/elaboration/shared/metas";
@@ -38,7 +39,7 @@ export const live = function* (current: NF.Value, identity: NF.Value): Verificat
 	const ambient = function* () {
 		const available = yield* term(current);
 		const requested = yield* term(identity);
-		return Build.atom("=", Build.app("$state.live", [available, requested], Build.Bool), Build.bool(true));
+		return Build.atom("=", Build.app(State.heads.live, [available, requested], Build.Bool), Build.bool(true));
 	};
 	return yield* match(value)
 		.with(
@@ -150,7 +151,14 @@ export const mkSort = function* (nf: NF.Value): Verification<IVL.Sort> {
 		});
 };
 
-const application = function* (nf: NF.Value): Verification<IVL.Term> {
+const application = function* (nf: NF.Value, input: IVL.Term): Verification<IVL.Term> {
+	const select = (fn: IVL.Term) =>
+		match(fn)
+			.with({ sort: Patterns.Sort.Fn }, ({ sort }) => Build.select(fn, input, sort.ret))
+			.with({ sort: P.select() }, sort => Build.select(fn, input, sort))
+			.otherwise(() => {
+				throw new Error("Expected a logical function");
+			});
 	const { value } = yield* NF.view(nf);
 	return yield* match(value)
 		.with(
@@ -159,24 +167,16 @@ const application = function* (nf: NF.Value): Verification<IVL.Term> {
 			function* ({ assumptions, body }) {
 				return yield* definitions.local(
 					outer => new Map([...outer, ...[...assumptions].map(([variable, value]) => [variable.lvl, value] as const)]),
-					application(body.value),
+					application(body.value, input),
 				);
 			},
 		)
 		.with(NF.Patterns.App, function* ({ func, arg }) {
-			const fn = yield* application(func);
-			const input = yield* term(arg);
-			return match(fn)
-				.with(Patterns.Term.Hole, ({ kappa, spine }) => Build.hole(kappa, [...spine, input]))
-				.with({ sort: Patterns.Sort.Fn }, ({ sort }) => Build.select(fn, input, sort.ret))
-				.with({ sort: P.select() }, sort => Build.select(fn, input, sort))
-				.otherwise(() => {
-					throw new Error("Expected a logical function");
-				});
+			return select(yield* application(func, yield* term(arg)));
 		})
 		.with(NF.Patterns.Rigid, function* ({ variable }) {
 			const definition = (yield* definitions.ask()).get(variable.lvl);
-			return yield* definition ? application(definition) : term(nf);
+			return definition ? yield* application(definition, input) : select(yield* term(nf));
 		})
 		.with(NF.Patterns.Free, NF.Patterns.Foreign, function* ({ variable }) {
 			const symbol = match(variable)
@@ -189,14 +189,13 @@ const application = function* (nf: NF.Value): Verification<IVL.Term> {
 				})
 				.exhaustive();
 			const ctx = yield* reader.ask();
-			return Build.const_(variable.name, yield* mkSort(ctx.imports[symbol][1]));
+			return select(Build.const_(variable.name, yield* mkSort(ctx.imports[symbol][1])));
 		})
 		.with(NF.Patterns.Flex, function* ({ variable }) {
-			const head = yield* term(nf);
-			if (head.tag === "Hole") {
-				return head;
-			}
 			const entry = Metas.lookup(yield* Metas.registry.get(), variable.val);
+			if (entry?.kind === "Predicate") {
+				return Build.hole(entry.meta.val, input);
+			}
 			throw new Error(`Expected a predicate in function position, found ${entry?.kind ?? "unregistered"} meta ?${variable.val}`);
 		})
 		.with(NF.Patterns.External, function* ({ name }) {
@@ -220,23 +219,37 @@ const foreign = function* (nf: NF.Value, pending: NF.Value[] = []): Verification
 	if (value.type !== "External" || value.name in PrimOps) {
 		return;
 	}
-	const declared = (yield* reader.ask()).imports[value.name]?.[1];
-	if (!declared) {
+	const args = [...value.args, ...pending];
+	const call = yield* specialize((yield* reader.ask()).imports[value.name]?.[1], args);
+
+	if (!call) {
 		return;
 	}
-	const collect = function* (type: NF.Value, [arg, ...rest]: NF.Value[], args: IVL.Term[]): Verification<IVL.Term | undefined> {
-		if (!arg) {
-			return Build.app(value.name, args, yield* mkSort(type));
-		}
-		return yield* match(yield* NF.view(type))
-			.with(NF.View.Sealed(NF.Patterns.Psi), NF.View.Sealed(NF.Patterns.Pi), function* ({ value: { binder, closure } }) {
-				const next = yield* NF.apply(binder, closure, arg);
-				return yield* collect(next, rest, binder.type === "Psi" ? args : [...args, yield* term(arg)]);
-			})
-			.otherwise(() => Eff.of(undefined));
-	};
-	return yield* collect(declared, [...value.args, ...pending], []);
+	const erased = call.modes.flatMap((mode, i) => (mode === "Psi" ? [i] : []));
+	return Build.app(value.name, yield* Eff.traverse(args, term), yield* mkSort(call.type), erased);
 };
+
+// Translation and readback follow the same dependent signature.
+export function* specialize(
+	type: NF.Value | undefined,
+	args: NF.Value[],
+	modes: Elimination[] = [],
+): Verification<{ type: NF.Value; modes: Elimination[] } | undefined> {
+	if (!type) {
+		return;
+	}
+	const arg = args[modes.length];
+
+	if (!arg) {
+		return { type, modes };
+	}
+	return yield* match(yield* NF.view(type))
+		.with(NF.View.Sealed(NF.Patterns.Psi), NF.View.Sealed(NF.Patterns.Pi), function* ({ value: { binder, closure } }) {
+			const next = yield* NF.apply(binder, closure, arg);
+			return yield* specialize(next, args, [...modes, binder.type === "Psi" ? "Psi" : binder.icit]);
+		})
+		.otherwise(() => Eff.of(undefined));
+}
 
 export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 	const ctx = yield* reader.ask();
@@ -280,8 +293,8 @@ export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 			const sort = yield* mkSort(NF.State);
 			return Build.app(State.heads.insert, [current, identity], sort);
 		})
-		.with(NF.Patterns.App, function* () {
-			return (yield* foreign(nf)) ?? (yield* application(nf));
+		.with(NF.Patterns.App, function* ({ func, arg }) {
+			return (yield* foreign(nf)) ?? (yield* application(func, yield* term(arg)));
 		})
 		.with(NF.Patterns.DepLabel, function* ({ variable }) {
 			return Build.const_(`&${variable.lvl}.${variable.name}`, yield* mkSort(variable.annotation));
@@ -313,7 +326,7 @@ export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 			if (v.variable.type === "Meta") {
 				const entry = Metas.lookup(yield* Metas.registry.get(), v.variable.val);
 				if (entry?.kind === "Predicate") {
-					return Build.hole(entry.meta.val);
+					throw new Error(`Expected an argument for predicate ?${entry.meta.val}`);
 				}
 				return Build.const_(`?${v.variable.val}`, Build.uninterpreted("Any"));
 			}

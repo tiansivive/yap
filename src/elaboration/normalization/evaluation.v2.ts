@@ -97,12 +97,6 @@ function* trampoline(mark: Mark): Evaluation<void> {
 	}
 }
 
-// The function and argument can each retain intermediate values in the same application.
-const afterRetained = (value: NF.Value, depth: number): number =>
-	match(value)
-		.with(NF.Patterns.Existential, ({ assumptions, body }) => afterRetained(body.value, Math.max(depth, ...[...assumptions.keys()].map(({ lvl }) => lvl + 1))))
-		.otherwise(() => depth);
-
 function* evaluateTerm(term: EB.Term): Evaluation<Machine<NF.Value>> {
 	const ctx = yield* NbE.Env.ask();
 	const { noInlineBindings, noReduceEliminations } = yield* NbE.Mode.ask();
@@ -307,24 +301,28 @@ function* evaluateTerm(term: EB.Term): Evaluation<Machine<NF.Value>> {
 				result(NF.Constructors.Mu(mu.binding.variable, mu.binding.source, ann, NF.Constructors.Closure(ctx, mu.body))),
 			);
 		})
-		.with({ type: "App" }, ({ func, arg, icit }) =>
-			Do.let("func", () => schedule.eval(func))
+		.with({ type: "App" }, ({ func, arg, icit }) => {
+			// The argument keeps its lexical environment inside any results retained by the function.
+			const apply = function* (fn: NF.Value): Evaluation<Machine<NF.Value>> {
+				if (fn.type === "Existential") {
+					return yield* schedule.continue(fn, apply(fn.body.value));
+				}
 				// :FIXME: Observe pending functions through Modal wrappers so an argument handler preserves the earlier computation.
-				.bind("known", ({ func }) => schedule.view(func))
-				.bind("arg", ({ known }) =>
-					/*
-					 * :QUESTION:TODO: Investigate eagerly handling argument effects while retaining the earlier function computation
-					 * in an existential, accounting for shallow delimiters consumed by that earlier computation.
-					 */
-					match(known)
-						.with(View.Blocked(), { value: NF.Patterns.Existential }, function* () {
+				return yield* Do.let("known", () => schedule.view(fn))
+					.bind("argument", function* ({ known }) {
+						/*
+						 * :QUESTION:TODO: Investigate eagerly handling argument effects while retaining the earlier function computation
+						 * in an existential, accounting for shallow delimiters consumed by that earlier computation.
+						 */
+						if (known.kind === "Blocked" || known.value.type === "Existential") {
 							yield* Stack.enter(yield* scope());
-							return yield* NbE.ResidualScope.local(depth => afterRetained(known.value, depth), schedule.eval(arg));
-						})
-						.otherwise(() => schedule.eval(arg)),
-				)
-				.in(({ func, arg }) => schedule.reduce(func, arg, icit)),
-		)
+						}
+						return yield* NbE.Env.local(_ => ctx, schedule.eval(arg));
+					})
+					.in(({ argument }) => schedule.reduce(fn, argument, icit));
+			};
+			return Do.let("func", () => schedule.eval(func)).in(({ func }) => apply(func));
+		})
 		.with({ type: "Row" }, function* ({ row }) {
 			const record = row.entries.reduce<EB.Context["record"]>((rec, { label, value: term }) => {
 				if (rec[label]) {
@@ -874,10 +872,8 @@ export const schedule = {
 			});
 	},
 
-	*continue(
-		{ variable, annotation, assumptions, body }: Extract<NF.Value, { type: "Existential" }>,
-		work: Evaluation<Machine<NF.Value>>,
-	): Evaluation<Machine<NF.Value>> {
+	*continue(pending: Extract<NF.Value, { type: "Existential" }>, work: Evaluation<Machine<NF.Value>>): Evaluation<Machine<NF.Value>> {
+		const { variable, annotation, assumptions, body } = pending;
 		return yield* NbE.local(
 			{
 				env: _ => body.ctx,
@@ -886,7 +882,7 @@ export const schedule = {
 			Do.let("value", function* () {
 				yield* Stack.enter(yield* scope());
 				return yield* work;
-			}).in(({ value }) => result(NF.Constructors.Exists(variable, annotation, { ctx: body.ctx, value }, assumptions))),
+			}).in(({ value }) => result(value === body.value ? pending : NF.Constructors.Exists(variable, annotation, { ctx: body.ctx, value }, assumptions))),
 		);
 	},
 
@@ -1083,6 +1079,12 @@ export const schedule = {
 			.with({ type: "Neutral", kind: "Symbolic" }, () => result(value))
 			.with({ type: "Neutral", kind: "Blocked" }, ({ value: blocked }) => retry(blocked))
 			.with(NF.Patterns.Flex, ({ variable }) => solved(variable))
+			// A resumed computation can retain more results inside its existing binders.
+			.with(
+				NF.Patterns.Existential,
+				ex => ex.assumptions.size > 0,
+				ex => schedule.continue(ex, schedule.force(ex.body.value)),
+			)
 			.otherwise(() => retry(value));
 	},
 

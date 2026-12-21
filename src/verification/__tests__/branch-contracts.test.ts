@@ -32,13 +32,13 @@ describe("Branch contracts", () => {
 		const { answer, constraints } = VerificationServiceV2().letdec("guarded", tm, ty, ctx, registry);
 		assert(!Eff.failed(answer));
 
-		const input = { tag: "Hole", spine: [{ tag: "Var", sort: { tag: "String" } }] } as const;
+		const input = { tag: "Hole", arg: { tag: "Var", sort: { tag: "String" } } } as const;
 		const uses = constraints.flatMap(({ guards, goal }) => {
 			if (!isMatching({ tag: "Atom", op: "=", args: [input, { tag: "Bool", value: true }] }, goal)) {
 				return [];
 			}
 			const [hole] = goal.args;
-			return [{ hole, guards }];
+			return [{ hole, guards: guards.map(g => g.formula) }];
 		});
 		expect(uses).toHaveLength(2);
 		expect(uses[0].hole.kappa).toBe(uses[1].hole.kappa);
