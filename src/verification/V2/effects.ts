@@ -260,10 +260,6 @@ export const fail = function* (cause: import("@yap/elaboration/shared/errors").C
 export type VerificationOptions = { logging?: boolean; state?: NF.Value };
 
 export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () => Verification<A>, options: VerificationOptions = {}) => {
-	const foreign = (name: string, arity: number) => {
-		const compute = (...args: NF.Value[]): NF.Value => NF.Constructors.Neutral("Sealed", NF.Constructors.External(name, arity, compute, args));
-		return { arity, compute };
-	};
 	const insert = NF.Constructors.Pi(
 		"E",
 		"Explicit",
@@ -279,8 +275,8 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		},
 		ffi: {
 			...ctx.ffi,
-			[State.heads.empty]: foreign(State.heads.empty, 0),
-			[State.heads.insert]: foreign(State.heads.insert, 3),
+			[State.heads.empty]: { arity: 0 },
+			[State.heads.insert]: { arity: 3 },
 		},
 	};
 	const initialized = function* () {
@@ -297,7 +293,7 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		hypotheses.handlers({ binders: [], assumptions: [], guards: [] }),
 		supply.handlers(),
 		names.handlers(new Map()),
-		state.handlers(options.state ?? context.ffi[State.heads.empty].compute()),
+		state.handlers(options.state ?? NF.Constructors.Neutral("Sealed", NF.Constructors.External(State.heads.empty, context.ffi[State.heads.empty]))),
 		definitions.handlers(new Map()),
 		M.supply.handlers({ meta: Object.values(registry).reduce((max, entry) => Math.max(max, entry.meta.val), 0) }),
 	]);

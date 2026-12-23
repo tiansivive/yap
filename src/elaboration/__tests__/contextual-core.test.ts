@@ -254,7 +254,7 @@ describe("contextual core", () => {
 		});
 	});
 
-	it.fails("preserves runtime argument arity for a typed foreign state application", () => {
+	it("preserves runtime argument arity for a typed foreign state application", () => {
 		const declaration = elaborateFrom("Num -> Num");
 		const type = runNF(mkCtx(), () => NF.normalize(declaration.structure.term), declaration.registry);
 		const ctx: EB.Context = {

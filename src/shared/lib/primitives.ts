@@ -212,10 +212,8 @@ const concatenate = (x: NF.Value, y: NF.Value): NF.Value => {
 
 // Verification interprets membership after the ordinary External has collected its arguments.
 // TODO: Revisit this interpretation if user-defined state operations make membership expressible in ordinary Yap code.
-const live = (...args: NF.Value[]): NF.Value => NF.Constructors.Neutral("Sealed", NF.Constructors.External(OP_LIVE, 4, live, args));
-
 export const PrimOps: EB.Context['ffi'] = {
-    $live: { arity: 4, compute: live },
+    $live: { arity: 4 },
     $add: { arity: 2, compute: (x: NF.Value, y: NF.Value) => arithmetic(x, y, (a, b) => a + b) },
     $sub: { arity: 2, compute: (x: NF.Value, y: NF.Value) => arithmetic(x, y, (a, b) => a - b) },
     $mul: { arity: 2, compute: (x: NF.Value, y: NF.Value) => arithmetic(x, y, (a, b) => a * b) },

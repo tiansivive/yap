@@ -2,7 +2,7 @@ import { match, P } from "ts-pattern";
 
 import * as Eff from "@yap/utils/effects";
 
-import type { Elimination } from "@yap/shared/implicitness";
+import { type Elimination, runtime } from "@yap/shared/implicitness";
 import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
 import * as Metas from "@yap/elaboration/shared/metas";
@@ -63,7 +63,7 @@ export const live = function* (current: NF.Value, identity: NF.Value): Verificat
 		.with(State.Patterns.empty, function* () {
 			return Build.false_();
 		})
-		.with(State.Patterns.insert, function* ({ args: [, previous, added] }) {
+		.with(State.Patterns.insert, function* ({ args: [, { value: previous }, { value: added }] }) {
 			const installed = yield* term(added);
 			const requested = yield* term(identity);
 			/* Installing an identity preserves every handler available in the previous state.
@@ -209,26 +209,6 @@ const application = function* (nf: NF.Value, input: IVL.Term): Verification<IVL.
 		});
 };
 
-// Evaluation can leave arguments outside an already saturated foreign head.
-// The declaration tells us which arguments are inserted call states.
-const foreign = function* (nf: NF.Value, pending: NF.Value[] = []): Verification<IVL.Term | undefined> {
-	const { value } = yield* NF.view(nf);
-	if (value.type === "App") {
-		return yield* foreign(value.func, [value.arg, ...pending]);
-	}
-	if (value.type !== "External" || value.name in PrimOps) {
-		return;
-	}
-	const args = [...value.args, ...pending];
-	const call = yield* specialize((yield* reader.ask()).imports[value.name]?.[1], args);
-
-	if (!call) {
-		return;
-	}
-	const erased = call.modes.flatMap((mode, i) => (mode === "Psi" ? [i] : []));
-	return Build.app(value.name, yield* Eff.traverse(args, term), yield* mkSort(call.type), erased);
-};
-
 // Translation and readback follow the same dependent signature.
 export function* specialize(
 	type: NF.Value | undefined,
@@ -244,9 +224,9 @@ export function* specialize(
 		return { type, modes };
 	}
 	return yield* match(yield* NF.view(type))
-		.with(NF.View.Sealed(NF.Patterns.Psi), NF.View.Sealed(NF.Patterns.Pi), function* ({ value: { binder, closure } }) {
+		.with(NF.View.Sealed(NF.Patterns.Psi), NF.View.Sealed(NF.Patterns.Phi), NF.View.Sealed(NF.Patterns.Pi), function* ({ value: { binder, closure } }) {
 			const next = yield* NF.apply(binder, closure, arg);
-			return yield* specialize(next, args, [...modes, binder.type === "Psi" ? "Psi" : binder.icit]);
+			return yield* specialize(next, args, [...modes, binder.type === "Pi" ? binder.icit : binder.type]);
 		})
 		.otherwise(() => Eff.of(undefined));
 }
@@ -287,14 +267,14 @@ export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 					throw new Error("Unsupported literal in logical formulas");
 				});
 		})
-		.with(State.Patterns.insert, function* ({ args: [, previous, installed] }) {
+		.with(State.Patterns.insert, function* ({ args: [, { value: previous }, { value: installed }] }) {
 			const current = yield* term(previous);
 			const identity = yield* term(installed);
 			const sort = yield* mkSort(NF.State);
 			return Build.app(State.heads.insert, [current, identity], sort);
 		})
 		.with(NF.Patterns.App, function* ({ func, arg }) {
-			return (yield* foreign(nf)) ?? (yield* application(func, yield* term(arg)));
+			return yield* application(func, yield* term(arg));
 		})
 		.with(NF.Patterns.DepLabel, function* ({ variable }) {
 			return Build.const_(`&${variable.lvl}.${variable.name}`, yield* mkSort(variable.annotation));
@@ -347,28 +327,35 @@ export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 			}
 			throw new Error(`Unsupported variable in formula translation: ${v.variable.type} (${JSON.stringify(v.variable)})`);
 		})
-		.with(
-			BooleanExternal,
-			e => e.args.length === e.arity,
-			function* () {
-				return Build.prop(yield* formula(nf));
-			},
-		)
+		.with(BooleanExternal, NF.External.saturated, function* () {
+			return Build.prop(yield* formula(nf));
+		})
 		.with(ForeignConstant, function* ({ name }) {
 			// TODO: Revisit this translation when atom introduction gains another form alongside foreign declarations.
 			const [, annotation] = ctx.imports[name];
 			const sort = yield* mkSort(annotation);
 			return Build.const_(name, sort);
 		})
-		.with({ type: "External" }, function* (e) {
-			const indexed = yield* foreign(e);
-			if (indexed) {
-				return indexed;
-			}
-			if (e.args.length !== e.arity) {
+		.with(
+			NF.Patterns.External,
+			e => !(e.name in PrimOps),
+			function* ({ name, args }) {
+				const call = yield* specialize(
+					ctx.imports[name]?.[1],
+					args.map(arg => arg.value),
+				);
+				if (!call) {
+					throw new Error(`Missing or incompatible foreign signature for ${name}`);
+				}
+				const erased = args.flatMap(({ icit }, i) => (runtime(icit) ? [] : [i]));
+				return Build.app(name, yield* Eff.traverse(args, arg => term(arg.value)), yield* mkSort(call.type), erased);
+			},
+		)
+		.with(NF.Patterns.External, function* (e) {
+			if (!NF.External.saturated(e)) {
 				throw new Error("External with wrong arity in logical formulas");
 			}
-			const args = yield* Eff.traverse(e.args, term);
+			const args = yield* Eff.traverse(NF.External.operands(e), term);
 			return match(e.name)
 				.with(OP_ADD, () => Build.arith("+", args[0], args[1], Build.Real))
 				.with(OP_SUB, () => Build.arith("-", args[0], args[1], Build.Real))
@@ -415,8 +402,9 @@ export const formula = function* (nf: NF.Value): Verification<IVL.Formula> {
 			}
 			return Build.atom("=", yield* term(nf), Build.bool(true));
 		})
-		.with({ type: "External" }, function* ({ name, args }) {
-			return yield* match(name)
+		.with(NF.Patterns.External, function* (call) {
+			const args = NF.External.operands(call);
+			return yield* match(call.name)
 				.with(OP_LIVE, function* () {
 					const [current, , , identity] = args;
 					return yield* live(current, identity);

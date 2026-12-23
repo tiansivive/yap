@@ -27,7 +27,7 @@ import { Option } from "fp-ts/lib/Option";
 import * as O from "fp-ts/lib/Option";
 import * as A from "fp-ts/lib/Array";
 import * as Modal from "@yap/verification/modalities/shared";
-import { Elimination } from "@yap/shared/implicitness";
+import { Elimination, runtime } from "@yap/shared/implicitness";
 import { update } from "@yap/utils";
 import assert from "assert";
 
@@ -235,9 +235,7 @@ function* evaluateTerm(term: EB.Term): Evaluation<Machine<NF.Value>> {
 				return yield* result(NF.Constructors.Neutral("Sealed", NF.Constructors.Var(variable)));
 			}
 
-			return yield* match(val)
-				.with({ arity: 0 }, ffi => result(ffi.compute()))
-				.otherwise(ffi => result(NF.Constructors.External(variable.name, ffi.arity, ffi.compute, [])));
+			return yield* result(saturate(NF.Constructors.External(variable.name, val)));
 		})
 		.with({ type: "Abs", binding: { type: "Lambda" } }, function* ({ body, binding }) {
 			// Evaluate annotation, then construct Lambda
@@ -482,8 +480,8 @@ const identify = (value: NF.Value, args: NF.Value[] = []): { name: string; args:
 	match(value)
 		.with(NF.Patterns.Glued, ({ unfolded }) => identify(unfolded, args))
 		.with({ type: "Neutral", kind: "Sealed" }, ({ value }) => identify(value, args))
-		.with({ type: "App" }, ({ func, arg }) => identify(func, [arg, ...args]))
-		.with({ type: "External" }, external => ({ name: external.name, args: [...external.args, ...args] }))
+		.with({ type: "App" }, ({ func, arg, icit }) => identify(func, runtime(icit) ? [arg, ...args] : args))
+		.with({ type: "External" }, external => ({ name: external.name, args: [...NF.External.operands(external), ...args] }))
 		.with({ type: "Var", variable: { type: "Foreign" } }, ({ variable }) => ({ name: variable.name, args }))
 		.with({ type: "Lit", value: { type: "Atom" } }, ({ value }) => ({ name: value.value, args }))
 		.otherwise(() => undefined);
@@ -811,7 +809,8 @@ export const schedule = {
 							.otherwise(() => result(known)),
 					);
 
-				return Do.let("argument", () => observe(nfa)).in(({ argument }) =>
+				const erased = nff.type === "External" && !runtime(icit);
+				return Do.let("argument", () => (erased ? result(undefined) : observe(nfa))).in(({ argument }) =>
 					match([nff, argument])
 						.with([P._, View.Blocked()], () => Do.let("packed", () => schedule.pack(nfa)).in(({ packed }) => schedule.reduce(nff, packed, icit)))
 						.with([{ type: "Neutral", kind: "Symbolic" }, P._], function* () {
@@ -848,23 +847,7 @@ export const schedule = {
 								result(NF.Constructors.App(intermediate, nfa, icit)),
 							);
 						})
-						.with([{ type: "External" }, P._], function* ([{ name, args, arity, compute }]) {
-							if (arity === 0) {
-								return yield* result(compute());
-							}
-
-							const accumulated = [...args, nfa];
-
-							if (accumulated.length < arity) {
-								return yield* result(NF.Constructors.External(name, arity, compute, accumulated));
-							}
-
-							if (accumulated.some(value => blocksExternal(value))) {
-								return yield* result(NF.Constructors.Neutral("Blocked", NF.Constructors.External(name, arity, compute, accumulated)));
-							}
-
-							return yield* result(compute(...accumulated.map(operand)));
-						})
+						.with([NF.Patterns.External, P._], ([call]) => result(saturate(NF.Constructors.External(call.name, call, [...call.args, { icit, value: nfa }]))))
 						.otherwise(function* () {
 							throw new Error("Impossible: Tried to apply a non-function while evaluating: " + JSON.stringify(nff));
 						}),
@@ -1164,24 +1147,26 @@ export const schedule = {
 			.with(NF.Patterns.App, ({ func, arg, icit: appIcit }) =>
 				Do.let("forced", () => schedule.force(func)).in(({ forced }) => (forced === func ? result(value) : schedule.reduce(forced, arg, appIcit))),
 			)
-			.with({ type: "External" }, function* (ext) {
-				if (ext.args.length < ext.arity) {
-					return yield* result(value);
-				}
-
-				return yield* group(
-					ext.args.map(arg => () => schedule.force(arg)),
-					function* (forced) {
-						const changed = forced.some((arg, index) => arg !== ext.args[index]);
-
-						if (forced.some(value => blocksExternal(value))) {
-							return yield* result(changed ? NF.Constructors.Neutral("Blocked", NF.Constructors.External(ext.name, ext.arity, ext.compute, forced)) : value);
-						}
-
-						return yield* result(ext.compute(...forced.map(operand)));
+			.with(NF.Patterns.External, NF.External.saturated, call =>
+				group(
+					call.args.map(
+						({ icit, value }) =>
+							() =>
+								runtime(icit) ? schedule.force(value) : result(value),
+					),
+					forced => {
+						const changed = forced.some((arg, i) => arg !== call.args[i].value);
+						const next = changed
+							? NF.Constructors.External(
+									call.name,
+									call,
+									call.args.map(({ icit }, i) => ({ icit, value: forced[i] })),
+								)
+							: call;
+						return result(saturate(next, call));
 					},
-				);
-			})
+				),
+			)
 			.otherwise(() => result(value));
 	},
 };
@@ -1302,6 +1287,21 @@ export const ignoreModal = (value: NF.Value): NF.Value => {
 		.otherwise(() => value);
 };
 
+const saturate = (call: NF.External, previous?: NF.External): NF.Value => {
+	if (!NF.External.saturated(call)) {
+		return call;
+	}
+	if (!call.compute) {
+		return NF.Constructors.Neutral("Sealed", call);
+	}
+	const args = NF.External.operands(call);
+	if (args.some(arg => blocksExternal(arg))) {
+		// Force uses object identity to detect a retry that made no progress.
+		return call === previous ? call : NF.Constructors.Neutral("Blocked", call);
+	}
+	return call.compute(...args.map(operand));
+};
+
 /** What a primitive computes on: the value under its refinements and under the reference it was reached through. */
 const operand = (value: NF.Value): NF.Value =>
 	match(value)
@@ -1316,8 +1316,8 @@ const operand = (value: NF.Value): NF.Value =>
 const blocksExternal = (value: NF.Value, supplied = 0): boolean =>
 	match(operand(value))
 		.with(NF.Patterns.Unresolved, NF.Patterns.Foreign, () => true)
-		.with(NF.Patterns.App, ({ func }) => blocksExternal(func, supplied + 1))
-		.with(NF.Patterns.External, ({ args, arity }) => args.length + supplied >= arity)
+		.with(NF.Patterns.App, ({ func, icit }) => blocksExternal(func, runtime(icit) ? supplied + 1 : supplied))
+		.with(NF.Patterns.External, call => NF.External.saturated(call, supplied))
 		.otherwise(() => false);
 
 export const builtinsOps = ["+", "-", "*", "/", "&&", "||", "==", "!=", "<", ">", "<=", ">=", "%"];

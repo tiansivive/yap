@@ -192,9 +192,15 @@ export function* quote(lvl: number, val: NF.Value, unfold: NF.Unfolding = "none"
 		.with({ type: "Row" }, ({ row }) => Do.let("quoted", () => quoteRow(lvl, row, unfold)).in(({ quoted }) => result(EB.Constructors.Row(quoted))))
 		.with({ type: "External" }, function* ({ name, args }) {
 			return yield* group(
-				args.map(arg => () => quote(lvl, arg, unfold)),
+				args.map(
+					({ value }) =>
+						() =>
+							quote(lvl, value, unfold),
+				),
 				function* (quoted) {
-					return yield* result(quoted.reduce<EB.Term>((acc, arg) => EB.Constructors.App("Explicit", acc, arg), EB.Constructors.Var({ type: "Foreign", name })));
+					return yield* result(
+						quoted.reduce<EB.Term>((acc, arg, i) => EB.Constructors.App(args[i].icit, acc, arg), EB.Constructors.Var({ type: "Foreign", name })),
+					);
 				},
 			);
 		})

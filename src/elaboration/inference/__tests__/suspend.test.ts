@@ -99,7 +99,7 @@ describe("Inference: suspend", () => {
 			}
 			const suspend = result.tm;
 			const value = runNF(result.ctx, () => NF.evaluate(suspend.identity), result.registry);
-			expect(NF.unglue(value)).toMatchObject({ type: "Neutral", value: { type: "External", name: "Echo", args: [atom(type)] } });
+			expect(NF.unglue(value)).toMatchObject({ type: "Neutral", value: { type: "External", name: "Echo", args: [{ icit: "Implicit", value: atom(type) }] } });
 		});
 	});
 

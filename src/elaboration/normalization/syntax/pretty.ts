@@ -136,8 +136,8 @@ export const doc = function* (value: NF.Value, opts: Opts = { deBruijn: false })
 			return ["<", Q.display(modalities.quantity), "> ", yield* go(v), " [| ", yield* go(modalities.liquid), " |]"] satisfies PP.Doc;
 		})
 		.with({ type: "External" }, function* (external) {
-			const args = yield* Eff.traverse(external.args, function* (a): Display<PP.Doc> {
-				return ["(", yield* go(a), ")"] satisfies PP.Doc;
+			const args = yield* Eff.traverse(external.args, function* ({ icit, value }): Display<PP.Doc> {
+				return [Icit.display(icit), "(", yield* go(value), ")"] satisfies PP.Doc;
 			});
 			return PP.group(["(", external.name, ":", PP.nest(2, [PP.line, ...PP.intersperse(" ", args)]), ")"]);
 		})

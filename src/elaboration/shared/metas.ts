@@ -206,7 +206,7 @@ export const collectors = function* (): Effect<{ nf: (val: NF.Value) => MetaNF[]
 				...eb(closure.term),
 			])
 			.with(NF.Patterns.Modal, ({ value }) => nf(value))
-			.with(NF.Patterns.External, ({ args }) => args.flatMap(arg => nf(arg)))
+			.with(NF.Patterns.External, ({ args }) => args.flatMap(({ value }) => nf(value)))
 			.otherwise(() => {
 				throw new Error("metas: Not implemented yet");
 			});

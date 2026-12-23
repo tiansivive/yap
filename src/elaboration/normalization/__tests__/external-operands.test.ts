@@ -12,14 +12,15 @@ import { mkCtx, runNF } from "../../inference/__tests__/util";
 const C = EB.Constructors;
 const V = NF.Constructors;
 const D = EB.DSL;
-const opaque = (name: string): NF.Value =>
-	V.Neutral(
-		"Sealed",
-		V.External(name, 0, () => opaque(name), []),
+const external = (args: NF.Value[]) =>
+	V.External(
+		OP_ADD,
+		PrimOps[OP_ADD],
+		args.map(value => ({ icit: "Explicit", value })),
 	);
 const context = (): EB.Context => {
 	const ctx = mkCtx();
-	return { ...ctx, ffi: { ...ctx.ffi, opaque: { arity: 0, compute: () => opaque("opaque") } } };
+	return { ...ctx, ffi: { ...ctx.ffi, opaque: { arity: 0 } } };
 };
 
 beforeEach(() => {
@@ -57,7 +58,6 @@ describe.each([
 
 describe("External operand structure", () => {
 	const literal = Lit.Num(7);
-	const external = (args: NF.Value[]) => V.External(OP_ADD, 2, PrimOps[OP_ADD].compute, args);
 
 	it("observes concrete operand wrappers in application and retry", () => {
 		const wrapped = V.Neutral("Sealed", V.Glued(V.Var({ type: "Free", name: "alias" }), V.Modal(V.Lit(literal), { quantity: Q.Many, liquid: NF.Irrelevant })));
@@ -79,7 +79,7 @@ describe("External operand structure", () => {
 		assert(viewed.value.type === "External");
 		expect(viewed.kind).toBe("Blocked");
 		expect(viewed.value.name).toBe(OP_ADD);
-		expect(viewed.value.args[0]).toBe(argument);
+		expect(viewed.value.args[0].value).toBe(argument);
 		expect(runNF(ctx, () => NF.force(value))).toBe(value);
 		const quoted = runNF(ctx, () => NF.quote(0, value));
 		expect(quoted).toMatchObject({
@@ -102,15 +102,14 @@ describe("External operand structure", () => {
 });
 
 it("blocks an opaque stringify result supplied to concatenation", () => {
-	const stringify = (value: NF.Value): NF.Value => V.Neutral("Sealed", V.External("stringify", 1, stringify, [value]));
 	const base = mkCtx();
-	const ctx = { ...base, ffi: { ...base.ffi, stringify: { arity: 1, compute: stringify } } };
+	const ctx = { ...base, ffi: { ...base.ffi, stringify: { arity: 1 } } };
 	const core = D.app(D.app(D.foreign(OP_CONCAT), D.app(D.foreign("stringify"), D.num(7))), C.Lit(Lit.String("!")));
 	const value = runNF(ctx, () => NF.evaluate(core));
 	const viewed = runNF(ctx, () => NF.view(value));
 	expect(viewed).toMatchObject({
 		kind: "Blocked",
-		value: { type: "External", name: OP_CONCAT, args: [NF.Patterns.Sealed, { type: "Lit", value: Lit.String("!") }] },
+		value: { type: "External", name: OP_CONCAT, args: [{ value: NF.Patterns.Sealed }, { value: { type: "Lit", value: Lit.String("!") } }] },
 	});
 	expect(runNF(ctx, () => NF.force(value))).toBe(value);
 	const quoted = runNF(ctx, () => NF.quote(0, value));
@@ -120,14 +119,13 @@ it("blocks an opaque stringify result supplied to concatenation", () => {
 it("keeps a saturated protected application blocked with its original operand", () => {
 	const literal = V.Lit(Lit.Num(7));
 	const compute = vi.fn(() => literal);
-	const protectedHead = V.External("protected", 1, compute, []);
+	const protectedHead = V.External("protected", { arity: 1, compute });
 	const argument = V.Neutral("Sealed", V.App(protectedHead, literal, "Explicit"));
-	const external = (args: NF.Value[]) => V.External(OP_ADD, 2, PrimOps[OP_ADD].compute, args);
 	const value = runNF(mkCtx(), () => NF.reduce(external([argument]), literal, "Explicit"));
 	const viewed = runNF(mkCtx(), () => NF.view(value));
 	assert(viewed.value.type === "External");
 	expect(viewed.kind).toBe("Blocked");
-	expect(viewed.value.args[0]).toBe(argument);
+	expect(viewed.value.args[0].value).toBe(argument);
 	expect(runNF(mkCtx(), () => NF.force(value))).toBe(value);
 	expect(runNF(mkCtx(), () => NF.quote(0, value))).toMatchObject({ func: { arg: { type: "App", func: { type: "Var", variable: { name: "protected" } } } } });
 	expect(compute).toHaveBeenCalledTimes(0);
@@ -135,8 +133,8 @@ it("keeps a saturated protected application blocked with its original operand", 
 
 it.each([0, 1])("passes a partial external as argument %s and keeps it callable", position => {
 	const literal = V.Lit(Lit.Num(7));
-	const partial = V.External("partial", 2, first => first, [literal]);
-	const receiver = V.External("receiver", 2, (...args) => args[position], []);
+	const partial = V.External("partial", { arity: 2, compute: first => first }, [{ icit: "Explicit", value: literal }]);
+	const receiver = V.External("receiver", { arity: 2, compute: (...args) => args[position] });
 	const args = position === 0 ? [partial, literal] : [literal, partial];
 	const first = runNF(mkCtx(), () => NF.reduce(receiver, args[0], "Explicit"));
 	const returned = runNF(mkCtx(), () => NF.reduce(first, args[1], "Explicit"));

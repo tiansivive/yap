@@ -32,7 +32,7 @@ export type Context = {
 	/** Nu frames, newest first, indexed by `$label` references independently of `env`. */
 	local: Frame[];
 	imports: Record<string, EB.AST>;
-	ffi: Record<string, { arity: number; compute: (...args: NF.Value[]) => NF.Value }>;
+	ffi: Record<string, NF.Foreign>;
 	trace: P.Stack<Provenance>;
 };
 

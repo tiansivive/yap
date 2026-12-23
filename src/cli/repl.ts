@@ -218,7 +218,7 @@ export function repl(opts: ReplOpts = { codegen: false, target: "js", verify: tr
 					const rawExports = sandbox.module.exports;
 					ffiExports = Object.fromEntries(
 						Object.entries(rawExports).map(([name, fn]) => {
-							const arity = typeof fn === "function" ? computeArity(fn) : 0;
+							const arity = iface.declarations[name]?.arity ?? (typeof fn === "function" ? computeArity(fn) : 0);
 							return [
 								name,
 								{
@@ -250,7 +250,7 @@ export function repl(opts: ReplOpts = { codegen: false, target: "js", verify: tr
 				state.ctx = F.pipe(
 					state.ctx,
 					update("imports", imps => ({ ...imps, ...R.fromEntries(imports), ...foreigns, ...letdecs })),
-					update("ffi", ffi => ({ ...ffi, ...ffiExports })),
+					update("ffi", ffi => ({ ...ffi, ...iface.declarations, ...ffiExports })),
 				);
 				return rl.prompt();
 			}
@@ -566,14 +566,7 @@ const interpret = (stmt: Src.Statement, state: ReplState, opts: ReplOpts): ReplS
 				return state;
 			}
 
-			const [[v, nf], c1, decl] = result.right;
-			void v;
-			void nf;
-			const compute = (...args: NF.Value[]): NF.Value => {
-				const ext = NF.Constructors.External(s.variable, decl.arity, compute, args);
-				return NF.Constructors.Neutral("Sealed", ext);
-			};
-			const next = { ...c1, ffi: { ...c1.ffi, [s.variable]: { arity: decl.arity, compute } } };
+			const [, next, decl] = result.right;
 
 			console.log(`foreign ${s.variable} : ... (arity ${decl.arity})\n`);
 			return { ...state, ctx: next, boundary: nextBoundary };

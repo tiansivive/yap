@@ -3,7 +3,7 @@ import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
 import type * as Metas from "@yap/elaboration/shared/metas";
 import * as Lit from "@yap/shared/literals";
-import { OP_LIVE, PrimOps } from "@yap/shared/lib/primitives";
+import { OP_LIVE } from "@yap/shared/lib/primitives";
 import * as Eff from "@yap/utils/effects";
 import type * as Horn from "../../horn";
 import { Patterns, type IVL } from "../../solver/ivl";
@@ -45,6 +45,9 @@ export function* readback({ annotation, meta }: Metas.Entry, { param, body }: Ho
 		if (!args.every(arg => arg !== undefined)) {
 			return;
 		}
+		return yield* foreign(name, args);
+	};
+	const foreign = function* (name: string, args: NF.Value[]) {
 		const call = yield* specialize(ctx.imports[name]?.[1], args);
 		const head = C.Var({ type: "Foreign", name });
 		return call && { type: call.type, value: args.reduce((f, arg, i) => C.App(f, arg, call.modes[i]), head) };
@@ -68,9 +71,11 @@ export function* readback({ annotation, meta }: Metas.Entry, { param, body }: Ho
 				if (!state || !effect) {
 					return;
 				}
-				return match(yield* NF.view(effect.type))
-					.with(NF.View.Sealed(NF.Patterns.Effect), ({ value }) => PrimOps[OP_LIVE].compute(state, value.func.arg, value.arg, effect.value))
-					.otherwise(() => undefined);
+				return yield* match(yield* NF.view(effect.type))
+					.with(NF.View.Sealed(NF.Patterns.Effect), function* ({ value }) {
+						return (yield* foreign(OP_LIVE, [state, value.func.arg, value.arg, effect.value]))?.value;
+					})
+					.otherwise(() => Eff.of(undefined));
 			})
 			.with(Patterns.Term.Var, Patterns.Term.Const, Patterns.Term.App, function* (v) {
 				return (yield* reference(v))?.value;

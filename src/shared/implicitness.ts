@@ -9,6 +9,8 @@ export type Implicitness = (typeof IMPLICITNESS)[keyof typeof IMPLICITNESS];
 
 export type Elimination = Implicitness | "Psi" | "Phi";
 
+export const runtime = (icit: Elimination): icit is Implicitness => icit === "Explicit" || icit === "Implicit";
+
 export const display = (icit: Elimination): string =>
 	match(icit)
 		.with("Explicit", () => "")
