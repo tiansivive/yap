@@ -1163,7 +1163,7 @@ export const schedule = {
 									call.args.map(({ icit }, i) => ({ icit, value: forced[i] })),
 								)
 							: call;
-						return result(saturate(next, call));
+						return result(O.getOrElseW(() => (changed ? NF.Constructors.Neutral("Blocked", next) : call))(tryCompute(next)));
 					},
 				),
 			)
@@ -1287,19 +1287,19 @@ export const ignoreModal = (value: NF.Value): NF.Value => {
 		.otherwise(() => value);
 };
 
-const saturate = (call: NF.External, previous?: NF.External): NF.Value => {
+const saturate = (call: NF.External): NF.Value => {
 	if (!NF.External.saturated(call)) {
 		return call;
 	}
+	return O.getOrElseW(() => NF.Constructors.Neutral("Blocked", call))(tryCompute(call));
+};
+
+const tryCompute = (call: NF.External): Option<NF.Value> => {
 	if (!call.compute) {
-		return NF.Constructors.Neutral("Sealed", call);
+		return O.some(NF.Constructors.Neutral("Sealed", call));
 	}
 	const args = NF.External.operands(call);
-	if (args.some(arg => blocksExternal(arg))) {
-		// Force uses object identity to detect a retry that made no progress.
-		return call === previous ? call : NF.Constructors.Neutral("Blocked", call);
-	}
-	return call.compute(...args.map(operand));
+	return args.some(arg => blocksExternal(arg)) ? O.none : O.some(call.compute(...args.map(operand)));
 };
 
 /** What a primitive computes on: the value under its refinements and under the reference it was reached through. */
