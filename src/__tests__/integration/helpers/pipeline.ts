@@ -12,7 +12,7 @@ import * as E from "fp-ts/lib/Either";
 import * as O from "fp-ts/lib/Option";
 import * as Rec from "fp-ts/lib/Record";
 import * as S from "fp-ts/lib/State";
-import { ARITIES } from "../../../lowering/shared/primops";
+import { deriveAritiesFromContext } from "../../../pipeline/lower";
 import type { Module } from "../../../lowering/mir";
 import * as MIR from "../../../lowering/pretty";
 import { emit as emitJS } from "../../../Codegen/v2/js/emit";
@@ -106,8 +106,7 @@ const pipeline = (
 		),
 	)(artefacts);
 
-	const ffiArities = Object.fromEntries(Object.entries(ctx.ffi).map(([k, v]) => [k, v.arity]));
-	const arities = { ...ARITIES, ...ffiArities };
+	const arities = deriveAritiesFromContext(ctx);
 	const gramGraph = E.chain(
 		E.fold(
 			(e: GRAM.Pipeline.CompileError) => E.left<string, GRAM.Graph>(`GRAM: ${JSON.stringify(e)}`),

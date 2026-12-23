@@ -51,7 +51,7 @@ const Elaborate = {
 	foreign: (stmt: Extract<Src.Statement, { type: "foreign" }>, ctx: EB.Context, boundary: EB.Mod.Boundary): E.Either<string, [EB.Context, EB.Mod.Boundary]> => {
 		const [, result, next] = EB.Mod.foreign(stmt, ctx, boundary);
 
-		return E.map(([, c1]: [EB.AST, EB.Context, { arity: number }]): [EB.Context, EB.Mod.Boundary] => [c1, next])(flatten(result));
+		return E.Functor.map(flatten(result), ([, ctx]) => [ctx, next]);
 	},
 
 	using: (stmt: Extract<Src.Statement, { type: "using" }>, ctx: EB.Context, boundary: EB.Mod.Boundary): E.Either<string, [EB.Context, EB.Mod.Boundary]> => {

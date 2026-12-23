@@ -2,7 +2,6 @@ import { match, P } from "ts-pattern";
 
 import * as Eff from "@yap/utils/effects";
 
-import { type Elimination, runtime } from "@yap/shared/implicitness";
 import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
 import * as Metas from "@yap/elaboration/shared/metas";
@@ -32,7 +31,7 @@ import { Build } from "../../solver/ivl/build";
 import { reader, obligations, names, state, State, definitions, supply, type Verification, type Hypothesis } from "../effects";
 
 const BooleanExternal = { ...NF.Patterns.External, name: P.union(OP_EQ, OP_NEQ, OP_LT, OP_GT, OP_LTE, OP_GTE, OP_AND, OP_OR, OP_NOT, OP_LIVE) } as const;
-const ForeignConstant = { ...NF.Patterns.External, arity: 0, args: [] } as const;
+const ForeignConstant = { ...NF.Patterns.External, binders: [], args: [] } as const;
 
 export const live = function* (current: NF.Value, identity: NF.Value): Verification<IVL.Formula> {
 	const { value } = yield* NF.view(current);
@@ -63,7 +62,7 @@ export const live = function* (current: NF.Value, identity: NF.Value): Verificat
 		.with(State.Patterns.empty, function* () {
 			return Build.false_();
 		})
-		.with(State.Patterns.insert, function* ({ args: [, { value: previous }, { value: added }] }) {
+		.with(State.Patterns.insert, function* ({ args: [, previous, added] }) {
 			const installed = yield* term(added);
 			const requested = yield* term(identity);
 			/* Installing an identity preserves every handler available in the previous state.
@@ -210,23 +209,14 @@ const application = function* (nf: NF.Value, input: IVL.Term): Verification<IVL.
 };
 
 // Translation and readback follow the same dependent signature.
-export function* specialize(
-	type: NF.Value | undefined,
-	args: NF.Value[],
-	modes: Elimination[] = [],
-): Verification<{ type: NF.Value; modes: Elimination[] } | undefined> {
-	if (!type) {
-		return;
-	}
-	const arg = args[modes.length];
-
-	if (!arg) {
-		return { type, modes };
+export function* specialize(type: NF.Value | undefined, args: NF.Value[], i = 0): Verification<NF.Value | undefined> {
+	if (!type || i === args.length) {
+		return type;
 	}
 	return yield* match(yield* NF.view(type))
 		.with(NF.View.Sealed(NF.Patterns.Psi), NF.View.Sealed(NF.Patterns.Phi), NF.View.Sealed(NF.Patterns.Pi), function* ({ value: { binder, closure } }) {
-			const next = yield* NF.apply(binder, closure, arg);
-			return yield* specialize(next, args, [...modes, binder.type === "Pi" ? binder.icit : binder.type]);
+			const next = yield* NF.apply(binder, closure, args[i]);
+			return yield* specialize(next, args, i + 1);
 		})
 		.otherwise(() => Eff.of(undefined));
 }
@@ -267,7 +257,7 @@ export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 					throw new Error("Unsupported literal in logical formulas");
 				});
 		})
-		.with(State.Patterns.insert, function* ({ args: [, { value: previous }, { value: installed }] }) {
+		.with(State.Patterns.insert, function* ({ args: [, previous, installed] }) {
 			const current = yield* term(previous);
 			const identity = yield* term(installed);
 			const sort = yield* mkSort(NF.State);
@@ -339,16 +329,13 @@ export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 		.with(
 			NF.Patterns.External,
 			e => !(e.name in PrimOps),
-			function* ({ name, args }) {
-				const call = yield* specialize(
-					ctx.imports[name]?.[1],
-					args.map(arg => arg.value),
-				);
-				if (!call) {
+			function* ({ name, args, binders }) {
+				const type = yield* specialize(ctx.imports[name]?.[1], args);
+				if (!type) {
 					throw new Error(`Missing or incompatible foreign signature for ${name}`);
 				}
-				const erased = args.flatMap(({ icit }, i) => (runtime(icit) ? [] : [i]));
-				return Build.app(name, yield* Eff.traverse(args, arg => term(arg.value)), yield* mkSort(call.type), erased);
+				const erased = args.flatMap((_, i) => (binders[i].type === "Pi" ? [] : [i]));
+				return Build.app(name, yield* Eff.traverse(args, term), yield* mkSort(type), erased);
 			},
 		)
 		.with(NF.Patterns.External, function* (e) {

@@ -213,27 +213,25 @@ const concatenate = (x: NF.Value, y: NF.Value): NF.Value => {
 // Verification interprets membership after the ordinary External has collected its arguments.
 // TODO: Revisit this interpretation if user-defined state operations make membership expressible in ordinary Yap code.
 export const PrimOps: EB.Context['ffi'] = {
-    $live: { arity: 4 },
-    $add: { arity: 2, compute: (x: NF.Value, y: NF.Value) => arithmetic(x, y, (a, b) => a + b) },
-    $sub: { arity: 2, compute: (x: NF.Value, y: NF.Value) => arithmetic(x, y, (a, b) => a - b) },
-    $mul: { arity: 2, compute: (x: NF.Value, y: NF.Value) => arithmetic(x, y, (a, b) => a * b) },
-    $div: { arity: 2, compute: (x: NF.Value, y: NF.Value) => arithmetic(x, y, (a, b) => a / b) },
-    $and: { arity: 2, compute: (x: NF.Value, y: NF.Value) => logical(x, y, (a, b) => a && b) },
-    $or: { arity: 2, compute: (x: NF.Value, y: NF.Value) => logical(x, y, (a, b) => a || b) },
-    $eq: { arity: 2, compute: (x: NF.Value, y: NF.Value) => equality(x, y, v => v) },
-    $neq: { arity: 2, compute: (x: NF.Value, y: NF.Value) => equality(x, y, v => !v) },
-    $lt: { arity: 2, compute: (x: NF.Value, y: NF.Value) => comparison(x, y, (a, b) => a < b) },
-    $gt: { arity: 2, compute: (x: NF.Value, y: NF.Value) => comparison(x, y, (a, b) => a > b) },
-    $lte: { arity: 2, compute: (x: NF.Value, y: NF.Value) => comparison(x, y, (a, b) => a <= b) },
-    $gte: { arity: 2, compute: (x: NF.Value, y: NF.Value) => comparison(x, y, (a, b) => a >= b) },
-    $mod: { arity: 2, compute: (x: NF.Value, y: NF.Value) => arithmetic(x, y, (a, b) => a % b) },
-    $concat: { arity: 2, compute: (x: NF.Value, y: NF.Value) => concatenate(x, y) },
-    $not: {
-        arity: 1, compute: (x: NF.Value) => {
-            if (!typecheckBool(x)) throw new Error(`Expected boolean, got ${shown(x)}`);
-            return NF.Constructors.Lit(Lit.Bool(!x.value.value));
-        }
-    }
+    $live: { binders: [{ type: "Pi", icit: "Explicit" }, { type: "Pi", icit: "Implicit" }, { type: "Pi", icit: "Implicit" }, { type: "Pi", icit: "Explicit" }] },
+    $add: NF.Foreign.explicit(2, (x, y) => arithmetic(x, y, (a, b) => a + b)),
+    $sub: NF.Foreign.explicit(2, (x, y) => arithmetic(x, y, (a, b) => a - b)),
+    $mul: NF.Foreign.explicit(2, (x, y) => arithmetic(x, y, (a, b) => a * b)),
+    $div: NF.Foreign.explicit(2, (x, y) => arithmetic(x, y, (a, b) => a / b)),
+    $and: NF.Foreign.explicit(2, (x, y) => logical(x, y, (a, b) => a && b)),
+    $or: NF.Foreign.explicit(2, (x, y) => logical(x, y, (a, b) => a || b)),
+    $eq: NF.Foreign.explicit(2, (x, y) => equality(x, y, v => v)),
+    $neq: NF.Foreign.explicit(2, (x, y) => equality(x, y, v => !v)),
+    $lt: NF.Foreign.explicit(2, (x, y) => comparison(x, y, (a, b) => a < b)),
+    $gt: NF.Foreign.explicit(2, (x, y) => comparison(x, y, (a, b) => a > b)),
+    $lte: NF.Foreign.explicit(2, (x, y) => comparison(x, y, (a, b) => a <= b)),
+    $gte: NF.Foreign.explicit(2, (x, y) => comparison(x, y, (a, b) => a >= b)),
+    $mod: NF.Foreign.explicit(2, (x, y) => arithmetic(x, y, (a, b) => a % b)),
+    $concat: NF.Foreign.explicit(2, (x, y) => concatenate(x, y)),
+    $not: NF.Foreign.explicit(1, x => {
+        if (!typecheckBool(x)) throw new Error(`Expected boolean, got ${shown(x)}`);
+        return NF.Constructors.Lit(Lit.Bool(!x.value.value));
+    })
 
 }
 

@@ -169,11 +169,11 @@ export const foreign = (
 		const [tm, us] = yield* EB.check(stmt.annotation, NF.Type);
 		const nf = yield* NF.evaluate(tm);
 		const v = EB.Constructors.Var({ type: "Foreign", name: stmt.variable });
-		const arity = yield* NF.arity(nf);
+		const binders = yield* NF.binders(nf);
 		const ast: EB.AST = [v, nf, us];
 		const declared = set(ctx, ["imports", stmt.variable] as const, ast);
-		const ffi = { ...ctx.ffi[stmt.variable], arity };
-		return [ast, set(declared, ["ffi", stmt.variable] as const, ffi), { arity, source: "ffi" }] satisfies [EB.AST, EB.Context, Declaration];
+		const ffi = { ...ctx.ffi[stmt.variable], binders };
+		return [ast, set(declared, ["ffi", stmt.variable] as const, ffi), { binders, source: "ffi" }] satisfies [EB.AST, EB.Context, Declaration];
 	});
 
 	return [stmt.variable, result, nextState];

@@ -66,7 +66,7 @@ describe("retained handlers", () => {
 		const ctx = EB.bind(mkCtx(), { type: "Lambda", variable: "f" }, NF.Any);
 		const observed = {
 			...ctx,
-			ffi: { ...ctx.ffi, identity: { arity: 0, compute: identity }, handler: { arity: 0, compute: handler }, body: { arity: 0, compute: body } },
+			ffi: { ...ctx.ffi, identity: NF.Foreign.explicit(0, identity), handler: NF.Foreign.explicit(0, handler), body: NF.Foreign.explicit(0, body) },
 		};
 		const term = C.Reset(D.app(D.bound(0), D.foreign("body")), { identity: D.foreign("identity"), handler: D.foreign("handler") });
 		const quoted = quote(observed, evaluate(observed, term));

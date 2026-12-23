@@ -3,7 +3,7 @@ import * as EB from "@yap/elaboration";
 
 import * as Lit from "@yap/shared/literals";
 import { Literal } from "@yap/shared/literals";
-import { Elimination, Implicitness, runtime } from "@yap/shared/implicitness";
+import { Elimination, Implicitness } from "@yap/shared/implicitness";
 import { match, P } from "ts-pattern";
 import { Types } from "@yap/utils";
 
@@ -12,8 +12,23 @@ import type { Handling } from "../effects";
 
 export const nf_tag: unique symbol = Symbol("NF");
 
-export type Foreign = { arity: number; compute?: (...args: Value[]) => Value };
-export type Argument = { icit: Elimination; value: Value };
+export type Parameter = { type: "Pi"; icit: Implicitness } | { type: "Psi" | "Phi" };
+export type Telescope = readonly Parameter[];
+
+export const Telescope = {
+	/** Both implicit and explicit Π binders contribute to arity. Saturation accounts for the whole telescope. */
+	arity: (binders: Telescope) => binders.filter(binder => binder.type === "Pi").length,
+};
+
+export const elimination = (binder: Parameter): Elimination => (binder.type === "Pi" ? binder.icit : binder.type);
+
+export type Foreign = { binders: Telescope; compute?: (...args: Value[]) => Value };
+export const Foreign = {
+	explicit: (arity: number, compute?: Foreign["compute"]): Foreign => ({
+		binders: Array.from({ length: arity }, (): Parameter => ({ type: "Pi", icit: "Explicit" })),
+		compute,
+	}),
+};
 
 export type Value = Types.Brand<typeof nf_tag, Constructor> & { id: number };
 type Constructor =
@@ -29,7 +44,7 @@ type Constructor =
 	| { type: "Bubble"; meta: number; ann: Value; values: Value[]; identity: Value; payload: Value }
 	| { type: "Reset"; value: Value; handling: Handling }
 	| { type: "Modal"; value: Value; modalities: Modalities }
-	| ({ type: "External"; name: string; args: Argument[] } & Foreign)
+	| ({ type: "External"; name: string; args: Value[] } & Foreign)
 	/**
 	 * A value kept together with the reference it came from. `folded` is the reference as
 	 * written — a top-level definition name, or an application tree rooted at one — and
@@ -218,14 +233,14 @@ export const Constructors = {
 			value,
 			modalities,
 		}),
-	External: (name: string, { arity, compute }: Foreign, args: Argument[] = []) => mk({ type: "External" as const, name, arity, compute, args }),
+	External: (name: string, { binders, compute }: Foreign, args: Value[] = []) => mk({ type: "External" as const, name, binders, compute, args }),
 	Glued: (folded: Value, unfolded: Value): Value => mk({ type: "Glued", folded, unfolded }),
 };
 
 export type External = Extract<Value, { type: "External" }>;
 export const External = {
-	operands: ({ args }: External) => args.flatMap(({ icit, value }) => (runtime(icit) ? [value] : [])),
-	saturated: ({ args, arity }: External, supplied = 0) => args.reduce((n, { icit }) => (runtime(icit) ? n + 1 : n), supplied) >= arity,
+	operands: ({ args, binders }: External) => args.filter((_, i) => binders[i].type === "Pi"),
+	saturated: ({ args, binders }: External, supplied = 0) => args.length + supplied >= binders.length,
 };
 
 export const Type: Value = mk({

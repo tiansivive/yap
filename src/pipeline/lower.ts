@@ -8,15 +8,13 @@ import type * as MIR from "../lowering/mir";
 import { ARITIES } from "../lowering/shared/primops";
 import type { LowerResult, CompiledModule } from "./types";
 
-export const deriveAritiesFromInterface = (iface: Interface): Record<string, number> => ({
+const arities = (ffi: EB.Context["ffi"]): Record<string, number> => ({
 	...ARITIES,
-	...Object.fromEntries(Object.entries(iface.declarations).map(([k, v]) => [k, v.arity])),
+	...Object.fromEntries(Object.entries(ffi).map(([name, declaration]) => [name, EB.NF.Telescope.arity(declaration.binders)])),
 });
 
-export const deriveAritiesFromContext = (ctx: EB.Context): Record<string, number> => ({
-	...ARITIES,
-	...Object.fromEntries(Object.entries(ctx.ffi).map(([k, v]) => [k, v.arity])),
-});
+export const deriveAritiesFromInterface = (iface: Interface) => arities(iface.declarations);
+export const deriveAritiesFromContext = (ctx: EB.Context) => arities(ctx.ffi);
 
 export type LowerOpts = {
 	zonker?: Sub.Subst;

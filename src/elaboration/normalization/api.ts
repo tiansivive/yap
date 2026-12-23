@@ -16,7 +16,7 @@ import * as Recursion from "./recursion";
 import { handlers } from "./machine/handlers";
 import { defaultMode, type EvalMode, type Evaluation } from "./effects";
 import type { Closure, Unfolding, Value } from "./syntax/term";
-import { Patterns } from "./syntax/term";
+import { Patterns, Telescope } from "./syntax/term";
 
 /*
  * The consumer-facing surface. Each entry installs a fresh machine via
@@ -103,8 +103,12 @@ export function* reduce(nff: Value, nfa: Value, icit: Elimination) {
 	return yield* fresh(() => Machine.reduce(nff, nfa, icit));
 }
 
+export function* binders(ty: Value) {
+	return yield* fresh(() => Arity.binders(ty));
+}
+
 export function* arity(ty: Value) {
-	return yield* fresh(() => Arity.arity(ty));
+	return Telescope.arity(yield* binders(ty));
 }
 
 export function* inert(ty: Value) {

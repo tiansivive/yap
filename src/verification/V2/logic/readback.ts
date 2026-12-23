@@ -48,9 +48,9 @@ export function* readback({ annotation, meta }: Metas.Entry, { param, body }: Ho
 		return yield* foreign(name, args);
 	};
 	const foreign = function* (name: string, args: NF.Value[]) {
-		const call = yield* specialize(ctx.imports[name]?.[1], args);
-		const head = C.Var({ type: "Foreign", name });
-		return call && { type: call.type, value: args.reduce((f, arg, i) => C.App(f, arg, call.modes[i]), head) };
+		const type = yield* specialize(ctx.imports[name]?.[1], args);
+		const declaration = ctx.ffi[name];
+		return type && declaration && { type, value: C.External(name, declaration, args) };
 	};
 	const read = function* (node: IVL.Formula | IVL.Term): Verification<NF.Value | undefined> {
 		return yield* match(node)

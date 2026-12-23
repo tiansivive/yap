@@ -194,13 +194,13 @@
 	},
 	"src/cli/repl.ts": {
 		"@typescript-eslint/consistent-type-assertions": {
-			"count": 3
+			"count": 2
 		},
 		"@typescript-eslint/no-unsafe-assignment": {
 			"count": 1
 		},
 		"@typescript-eslint/no-unsafe-call": {
-			"count": 3
+			"count": 2
 		},
 		"@typescript-eslint/no-unused-vars": {
 			"count": 1
@@ -209,7 +209,7 @@
 			"count": 8
 		},
 		"no-restricted-syntax": {
-			"count": 22
+			"count": 17
 		}
 	},
 	"src/compile.ts": {
@@ -320,13 +320,7 @@
 		}
 	},
 	"src/modules/loading.ts": {
-		"@typescript-eslint/consistent-type-assertions": {
-			"count": 1
-		},
 		"@typescript-eslint/no-unsafe-assignment": {
-			"count": 1
-		},
-		"@typescript-eslint/no-unused-vars": {
 			"count": 1
 		},
 		"no-restricted-properties": {

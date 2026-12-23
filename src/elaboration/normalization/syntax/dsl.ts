@@ -3,12 +3,7 @@ import { Implicitness } from "@yap/shared/implicitness";
 import { OP_ADD, OP_AND, OP_DIV, OP_EQ, OP_GT, OP_GTE, OP_LT, OP_LTE, OP_MUL, OP_NEQ, OP_NOT, OP_OR, OP_SUB, PrimOps } from "@yap/shared/lib/primitives";
 import { NonEmptyArray } from "fp-ts/NonEmptyArray";
 
-const operator = (name: string, ...args: NF.Value[]) =>
-	NF.Constructors.External(
-		name,
-		PrimOps[name],
-		args.map(value => ({ icit: "Explicit", value })),
-	);
+const operator = (name: string, ...args: NF.Value[]) => NF.Constructors.External(name, PrimOps[name], args);
 
 const binary = (name: string) => (x: NF.Value, y: NF.Value) => operator(name, x, y);
 

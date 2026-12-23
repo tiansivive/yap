@@ -75,27 +75,18 @@ const normalize = (ctx: EB.Context, registry: Metas.Registry, tm: EB.Term): EB.T
 		[M.reader.handlers(ctx), Metas.registry.handlers(registry)],
 	)[0];
 
-const computeArity = (fn: unknown): number => {
-	let arity = 0;
-	let current: unknown = fn;
-
-	while (typeof current === "function") {
-		arity++;
-		try {
-			const dummy = Symbol("arity_check");
-			const result: unknown = current(dummy);
-
+const implementation =
+	(name: string, fn: unknown) =>
+	(...vals: NF.Value[]) => {
+		let result = fn;
+		for (const arg of vals) {
 			if (typeof result !== "function") {
-				break;
+				throw new Error(`FFI ${name}: attempted to apply argument to non-function value`);
 			}
-			current = result;
-		} catch {
-			break;
+			result = result(encode(arg));
 		}
-	}
-
-	return arity;
-};
+		return decode(result);
+	};
 
 const initialState = (): ReplState => ({
 	ctx: defaultContext,
@@ -204,7 +195,6 @@ export function repl(opts: ReplOpts = { codegen: false, target: "js", verify: tr
 				const FFIfile = filepath.replace(".yap", ".ffi.js");
 				const FFIpath = resolve(process.cwd(), FFIfile);
 
-				let ffiExports: EB.Context["ffi"] = {};
 				if (fs.existsSync(FFIpath)) {
 					const code = fs.readFileSync(FFIpath, "utf-8");
 					const sandbox: { module: { exports: Record<string, unknown> }; exports: Record<string, unknown>; console: Console } = {
@@ -215,34 +205,7 @@ export function repl(opts: ReplOpts = { codegen: false, target: "js", verify: tr
 					vm.createContext(sandbox);
 					vm.runInContext(code, sandbox);
 
-					const rawExports = sandbox.module.exports;
-					ffiExports = Object.fromEntries(
-						Object.entries(rawExports).map(([name, fn]) => {
-							const arity = iface.declarations[name]?.arity ?? (typeof fn === "function" ? computeArity(fn) : 0);
-							return [
-								name,
-								{
-									arity,
-									compute: (...vals: NF.Value[]) => {
-										let result: unknown = fn;
-										const encodedVals = vals.map(encode);
-										for (const arg of encodedVals) {
-											if (typeof result !== "function") {
-												throw new Error(`FFI ${name}: attempted to apply argument to non-function value`);
-											}
-											result = result(arg);
-										}
-										return decode(result);
-									},
-								},
-							];
-						}),
-					);
-
-					for (const [name, fn] of Object.entries(rawExports)) {
-						state.runtime.ffi[name] = fn as (...args: unknown[]) => unknown;
-					}
-
+					Object.assign(state.runtime.ffi, sandbox.module.exports);
 					console.log(`Loaded FFI: ${FFIfile}`);
 				}
 
@@ -250,7 +213,11 @@ export function repl(opts: ReplOpts = { codegen: false, target: "js", verify: tr
 				state.ctx = F.pipe(
 					state.ctx,
 					update("imports", imps => ({ ...imps, ...R.fromEntries(imports), ...foreigns, ...letdecs })),
-					update("ffi", ffi => ({ ...ffi, ...iface.declarations, ...ffiExports })),
+					update("ffi", ffi =>
+						R.mapWithIndex((name: string, signature: NF.Foreign) =>
+							Object.hasOwn(state.runtime.ffi, name) ? { ...signature, compute: implementation(name, state.runtime.ffi[name]) } : signature,
+						)({ ...ffi, ...iface.declarations }),
+					),
 				);
 				return rl.prompt();
 			}
@@ -568,7 +535,7 @@ const interpret = (stmt: Src.Statement, state: ReplState, opts: ReplOpts): ReplS
 
 			const [, next, decl] = result.right;
 
-			console.log(`foreign ${s.variable} : ... (arity ${decl.arity})\n`);
+			console.log(`foreign ${s.variable} : ... (arity ${NF.Telescope.arity(decl.binders)})\n`);
 			return { ...state, ctx: next, boundary: nextBoundary };
 		})
 		.otherwise(() => {

@@ -52,7 +52,13 @@ describe("Open predicate translation", () => {
 	});
 
 	it.each([
-		[NF.Constructors.External("test", { arity: 1, compute: () => NF.Type }), /External "test" requires external translation/],
+		[
+			NF.Constructors.External(
+				"test",
+				NF.Foreign.explicit(1, () => NF.Type),
+			),
+			/External "test" requires external translation/,
+		],
 		[NF.Constructors.Var({ type: "Label", name: "field" }), /Unsupported Label variable "field"/],
 		[NF.Constructors.Flex(EB.Meta(120, 0)), /unregistered meta \?120/],
 	] as const)("reports the unsupported application head (%#)", (head, diagnostic) => {

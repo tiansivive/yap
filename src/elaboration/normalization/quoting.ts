@@ -190,16 +190,12 @@ export function* quote(lvl: number, val: NF.Value, unfold: NF.Unfolding = "none"
 				});
 		})
 		.with({ type: "Row" }, ({ row }) => Do.let("quoted", () => quoteRow(lvl, row, unfold)).in(({ quoted }) => result(EB.Constructors.Row(quoted))))
-		.with({ type: "External" }, function* ({ name, args }) {
+		.with({ type: "External" }, function* ({ name, args, binders }) {
 			return yield* group(
-				args.map(
-					({ value }) =>
-						() =>
-							quote(lvl, value, unfold),
-				),
+				args.map(value => () => quote(lvl, value, unfold)),
 				function* (quoted) {
 					return yield* result(
-						quoted.reduce<EB.Term>((acc, arg, i) => EB.Constructors.App(args[i].icit, acc, arg), EB.Constructors.Var({ type: "Foreign", name })),
+						quoted.reduce<EB.Term>((acc, arg, i) => EB.Constructors.App(NF.elimination(binders[i]), acc, arg), EB.Constructors.Var({ type: "Foreign", name })),
 					);
 				},
 			);

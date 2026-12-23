@@ -260,7 +260,7 @@ describe("contextual core", () => {
 		const ctx: EB.Context = {
 			...mkCtx(),
 			imports: { ...mkCtx().imports, external: [C.Var(C.Vars.Foreign("external")), type, []] },
-			ffi: { ...mkCtx().ffi, external: { arity: 1, compute: value => value } },
+			ffi: { ...mkCtx().ffi, external: { binders: runNF(mkCtx(), () => NF.binders(type), declaration.registry), compute: value => value } },
 		};
 		const result = runEB(ctx, () => EB.infer(parseExpr("external 7")));
 		assert(!Eff.failed(result.answer));

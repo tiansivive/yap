@@ -43,36 +43,20 @@ export function* inert(ty: NF.Value): Evaluation<boolean> {
 		});
 }
 
-/**
- * Compute the runtime arity of a type by walking its Pi telescope.
- * Opens each binder with a fresh rigid via NbE. All Pi binders count
- * (implicits included — erasure is a separate concern handled by lowering).
- *
- * Throws if the return type has a non-inert head (value-dependent arity).
- */
-export function* arity(ty: NF.Value): Evaluation<number> {
+/** Keep only the binder shape. Annotations can refer to rigids opened during this walk. */
+export function* binders(ty: NF.Value): Evaluation<NF.Telescope> {
 	return yield* match(yield* view(ty))
-		.with(View.Sealed(Patterns.Psi), View.Sealed(Patterns.Phi), function* ({ value: { binder, closure } }) {
+		.with(View.Sealed(Patterns.Pi), View.Sealed(Patterns.Psi), View.Sealed(Patterns.Phi), function* ({ value: { binder, closure } }) {
 			const ctx = yield* NbE.Env.ask();
 			const body = yield* apply(binder, closure, NF.Constructors.Rigid(ctx.env.length));
-			return yield* NbE.Env.local(_ => EB.bind(ctx, binder, binder.annotation), arity(body));
-		})
-		.with(View.Sealed(Patterns.Pi), function* ({ value: { binder, closure } }) {
-			const ctx = yield* NbE.Env.ask();
-			const rigid = NF.Constructors.Rigid(ctx.env.length);
-			const extended = EB.bind(ctx, { type: "Pi", variable: binder.variable }, binder.annotation);
-			const returnType = yield* apply(binder, closure, rigid);
-
-			return 1 + (yield* NbE.Env.local(_ => extended, arity(returnType)));
+			const tail = yield* NbE.Env.local(_ => EB.bind(ctx, binder, binder.annotation), binders(body));
+			const param: NF.Parameter = binder.type === "Pi" ? { type: binder.type, icit: binder.icit } : { type: binder.type };
+			return [param, ...tail];
 		})
 		.otherwise(function* () {
-			return yield* match(yield* inert(ty))
-				.with(true, function* () {
-					return 0;
-				})
-				.with(false, function* () {
-					throw new Error("Foreign type has undecidable arity: head is not inert");
-				})
-				.exhaustive();
+			if (!(yield* inert(ty))) {
+				throw new Error("Foreign type has undecidable arity: head is not inert");
+			}
+			return [];
 		});
 }

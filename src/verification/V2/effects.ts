@@ -217,8 +217,8 @@ const heads = { empty: "$empty", insert: "$insert", live: "$state.live" } as con
 export const State = {
 	heads,
 	Patterns: {
-		empty: { ...NF.Patterns.External, name: heads.empty, arity: 0, args: [] },
-		insert: { ...NF.Patterns.External, name: heads.insert, arity: 3, args: [P._, P._, P._] },
+		empty: { ...NF.Patterns.External, name: heads.empty, args: [] },
+		insert: { ...NF.Patterns.External, name: heads.insert, args: [P._, P._, P._] },
 	} as const,
 	insert: function* (current: NF.Value, identity: NF.Value, annotation: NF.Value) {
 		const head = yield* NF.evaluate(EB.DSL.foreign(heads.insert));
@@ -275,8 +275,8 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		},
 		ffi: {
 			...ctx.ffi,
-			[State.heads.empty]: { arity: 0 },
-			[State.heads.insert]: { arity: 3 },
+			[State.heads.empty]: NF.Foreign.explicit(0),
+			[State.heads.insert]: NF.Foreign.explicit(3),
 		},
 	};
 	const initialized = function* () {
