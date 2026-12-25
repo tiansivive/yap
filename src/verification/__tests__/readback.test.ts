@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as Eff from "@yap/utils/effects";
 import { elaborateModule, type Declaration } from "../../elaboration/__tests__/module";
 import * as Metas from "@yap/elaboration/shared/metas";
@@ -44,6 +44,53 @@ describe("Inferred preconditions at the next call", () => {
 			let low = f 5 ((limit 5) - 1);
 			let equal = f 5 (limit 5);`),
 		).toEqual({ below: "valid", f: "valid", low: "valid", equal: "invalid" });
+	});
+
+	it("keeps both operands of a symbolic remainder until the next call", () => {
+		expect(
+			verify(String.raw`let bound: (n: Num) -> (x: Num [| \v -> v < (n % 2) |]) -> Num = \n x -> x;
+			let f = \n x -> bound n x;
+			let odd = f 5 0;
+			let even = f 4 0;`),
+		).toEqual({ bound: "valid", f: "valid", odd: "valid", even: "invalid" });
+	});
+
+	it("specializes both type arguments of a suspended effect", () => {
+		expect(
+			verify(String.raw`foreign E: Effect Unit Num;
+			let f = \(p: Type) (r: Type) (e: Effect p r) (u: p) -> suspend @e u;
+			let missing = f Unit Num E !;
+			let matching = with E: (\p k -> k 7) in f Unit Num E !;`),
+		).toEqual({ f: "valid", missing: "invalid", matching: "valid" });
+	});
+
+	it("retains an implicit application of a bound effect constructor", () => {
+		const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		expect(
+			verify(String.raw`foreign Limit: Num -> Effect Unit Num;
+			let f = \(mk: ((Num [| \v -> true |]) => Effect Unit Num) [| \v -> true |]) (u: Unit) -> suspend @(mk @1) u;
+			let missing = f (\n => Limit n) !;
+			let matching = with (Limit 1): (\p k -> k 7) in f (\n => Limit n) !;
+			let different = with (Limit 2): (\p k -> k 7) in f (\n => Limit n) !;`),
+		).toEqual({ f: "valid", missing: "invalid", matching: "valid", different: "invalid" });
+		expect(warning).toHaveBeenCalledWith(expect.stringContaining("Inferred fn as a modal type"));
+		warning.mockRestore();
+	});
+
+	it("propagates a Boolean formula in argument position", () => {
+		expect(
+			verify(String.raw`foreign E: Effect Unit Num;
+			foreign P: Bool => Bool;
+			let f: (s |- u: Unit [| \v -> P @(live s E) |]) -> Num = \u -> 0;
+			let g = \u -> f u;
+			let h = \u -> g u;`),
+		).toEqual({ f: "valid", g: "valid", h: "valid" });
+	});
+
+	it("checks a refined payload and defers modal reconstruction to readback", () => {
+		const effect = String.raw`foreign E: Effect (Num [| \v -> v > 0 |]) Num;`;
+		expect(verify(String.raw`${effect} let f: (s |- u: Unit [| \v -> live s E |]) -> Num = \u -> suspend @E 1;`)).toEqual({ f: "valid" });
+		expect(() => verify(String.raw`${effect} let f = \u -> suspend @E u;`)).toThrow("Not Yet Implemented: readback of a modal type argument");
 	});
 
 	it("combines obligations and passes them through another inferred function", () => {

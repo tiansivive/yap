@@ -116,6 +116,21 @@ describe("v2 solver API", () => {
 		expect(Solver.check(DSL.and(DSL.eq(DSL.x, DSL.y), DSL.neq(f_x, f_y))).tag).toBe("unsat");
 	});
 
+	it("uses callee equality to prove application equality", () => {
+		const sort = Build.fn([Build.Int], Build.Int);
+		const f = Build.var_("f", sort);
+		const g = Build.var_("g", sort);
+		const different = DSL.neq(Build.app(f, [DSL.x], Build.Int), Build.app(g, [DSL.x], Build.Int));
+		expect(Solver.check(different).tag).toBe("sat");
+		expect(Solver.check(DSL.and(DSL.eq(f, g), different)).tag).toBe("unsat");
+	});
+
+	it("keeps the numeric witness after five ground calls within the MBQI candidate limit", () => {
+		const calls = [1, 2, 3, 4, 5].map(n => DSL.neq(DSL.x, Build.app("f", [DSL.int(n)], Build.Int)));
+		const body = DSL.and(...calls, DSL.neq(DSL.x, DSL.int(6)));
+		expect(Solver.check(DSL.forall([{ name: "x", sort: Build.Int }], body)).tag).toBe("unsat");
+	});
+
 	it("collects quantifier round trace events", () => {
 		const check = Solver.run(
 			DSL.and(DSL.eq(fa, DSL.int(1), "f_a_is_1"), DSL.forall([{ name: "x", sort: Build.Int }], DSL.neq(fx, DSL.int(1)), "forall_f_neq_1", [{ terms: [fx] }])),

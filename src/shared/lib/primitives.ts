@@ -250,6 +250,7 @@ export const OP_ADD = "$add";
 export const OP_SUB = "$sub";
 export const OP_MUL = "$mul";
 export const OP_DIV = "$div";
+export const OP_MOD = "$mod";
 
 export const OP_CONCAT = "$concat";
 export const OP_LIVE = "$live";
@@ -271,6 +272,7 @@ export const primopMapping: Record<string, string> = {
     [OP_SUB]: "-",
     [OP_MUL]: "*",
     [OP_DIV]: "/",
+    [OP_MOD]: "%",
 
     [OP_CONCAT]: "++",
 

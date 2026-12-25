@@ -89,17 +89,14 @@ namespace Term {
 	export const of = (node: Enode.T, arena: Arena.State): IVL.Term =>
 		match(node.args)
 			.with([], () => Build.const_(node.head, node.sort))
-			.otherwise(args =>
-				Build.app(
-					node.head,
-					args.map(id =>
-						match(arena.nodes.get(id))
-							.with(undefined, () => Build.const_(`?${id}`, node.sort))
-							.otherwise(arg => of(arg, arena)),
-					),
-					node.sort,
-				),
-			);
+			.otherwise(ids => {
+				const args = ids.map(id =>
+					match(arena.nodes.get(id))
+						.with(undefined, () => Build.const_(`?${id}`, node.sort))
+						.otherwise(arg => of(arg, arena)),
+				);
+				return node.head === "apply" ? Build.app(args[0], args.slice(1), node.sort) : Build.app(node.head, args, node.sort);
+			});
 
 	export const sort = (term: IVL.Term): string =>
 		match(term)
@@ -122,7 +119,6 @@ namespace Term {
 			.with(Patterns.Term.Bool, () => [term])
 			.with(Patterns.Term.Str, () => [term])
 			.with(Patterns.Term.Arith, ({ args }) => args.flatMap(t => ground(t, bound)))
-			.with(Patterns.Term.App, ({ args }) => args.flatMap(t => ground(t, bound)))
-			.with(Patterns.Term.Select, ({ array, index }) => [...ground(array, bound), ...ground(index, bound)])
+			.with(Patterns.Term.App, ({ head, args }) => [head, ...args].flatMap(t => ground(t, bound)))
 			.otherwise(() => []);
 }

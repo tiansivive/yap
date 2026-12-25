@@ -16,7 +16,6 @@ const Patterns = {
 		Const: { tag: "Const" } as const,
 		App: { tag: "App" } as const,
 		Arith: { tag: "Arith" } as const,
-		Select: { tag: "Select" } as const,
 	},
 	Sort: {
 		Int: { tag: "Int" } as const,
@@ -183,7 +182,6 @@ const Key = {
 		match(term)
 			.with(Patterns.Term.Var, ({ name }) => name)
 			.with(Patterns.Term.Const, ({ name }) => name)
-			.with(Patterns.Term.App, ({ head, args }) => `${head}(${args.map(Key.term).join(",")})`)
-			.with(Patterns.Term.Select, ({ array, index }) => `select(${Key.term(array)},${Key.term(index)})`)
+			.with(Patterns.Term.App, ({ head, args }) => `${Key.term(head)}(${args.map(Key.term).join(",")})`)
 			.otherwise(t => `?${t.tag}`),
 };

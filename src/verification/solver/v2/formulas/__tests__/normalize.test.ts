@@ -46,8 +46,8 @@ describe("normalize", () => {
 		it.each([
 			{ name: "first application argument", wrap: (t: IVL.Term) => Build.app("f", [t, Build.bool(false)], Build.Int) },
 			{ name: "later application argument", wrap: (t: IVL.Term) => Build.app("f", [Build.bool(false), t], Build.Int) },
-			{ name: "selection index", wrap: (t: IVL.Term) => Build.select(Build.const_("f", Build.fn([Build.Bool], Build.Int)), t, Build.Int) },
-			{ name: "selection source", wrap: (t: IVL.Term) => Build.select(Build.app("f", [t], Build.fn([Build.Int], Build.Int)), DSL.int(0), Build.Int) },
+			{ name: "single argument", wrap: (t: IVL.Term) => Build.app(Build.const_("f", Build.fn([Build.Bool], Build.Int)), [t], Build.Int) },
+			{ name: "callee", wrap: (t: IVL.Term) => Build.app(Build.app("f", [t], Build.fn([Build.Int], Build.Int)), [DSL.int(0)], Build.Int) },
 			{ name: "left arithmetic operand", wrap: (t: IVL.Term) => DSL.add(Build.app("f", [t], Build.Int), DSL.int(1)) },
 			{ name: "right arithmetic operand", wrap: (t: IVL.Term) => DSL.add(DSL.int(1), Build.app("f", [t], Build.Int)) },
 			{ name: "row field", wrap: (t: IVL.Term) => Build.row(Build.rowExtend("flag", t, Build.rowVar("tail")), Build.Row) },

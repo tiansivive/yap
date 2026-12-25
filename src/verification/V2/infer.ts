@@ -31,13 +31,7 @@ export function* infer(program: Verification<VerificationArtefacts>): Verificati
 		const solution = Metas.solution(checked, id) ?? (yield* readback(entry, predicate));
 		return [{ ...entry, solution }];
 	});
-	const owned = entries.flat();
-	const failed = owned.find(entry => !entry.solution);
-	if (failed) {
-		const reason = `Cannot read back predicate ?${failed.meta.val}`;
-		return { ...result, assignment, validity: { tag: "unknown", reason }, predicates: Metas.empty };
-	}
-	const predicates = owned.reduce<Metas.Registry>(Metas.register, Metas.empty);
+	const predicates = entries.flat().reduce<Metas.Registry>(Metas.register, Metas.empty);
 	yield* Metas.registry.modify(r => ({ ...r, ...predicates }));
 	return { ...result, assignment, validity, predicates };
 }

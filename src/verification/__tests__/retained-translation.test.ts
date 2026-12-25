@@ -23,7 +23,7 @@ describe("Retained definitions in translation", () => {
 		});
 		assert(!Eff.failed(answer));
 		const [f, actual] = answer;
-		const applied = Build.select(f, Build.num(5, Build.Real), Build.Real);
+		const applied = Build.app(f, [Build.num(5, Build.Real)], Build.Real);
 
 		expect(actual).toEqual(Build.arith("+", applied, applied, Build.Real));
 	});
@@ -37,7 +37,7 @@ describe("Retained definitions in translation", () => {
 		assert(!Eff.failed(answer));
 		const [f, actual] = answer;
 
-		expect(actual).toEqual(Build.select(f, Build.num(5, Build.Real), Build.Real));
+		expect(actual).toEqual(Build.app(f, [Build.num(5, Build.Real)], Build.Real));
 	});
 
 	it("composes nested definitions and restores sibling environments", () => {

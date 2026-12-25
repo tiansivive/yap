@@ -1,3 +1,5 @@
+import type { Elimination } from "@yap/shared/implicitness";
+
 export namespace IVL {
 	export type Sort =
 		| { tag: "Bool" }
@@ -15,7 +17,7 @@ export namespace IVL {
 	export type Hole = { tag: "Hole"; kappa: Kappa; arg: Term };
 
 	// Horn keeps the complete application. Solver preparation projects its logical arguments.
-	export type App = { tag: "App"; head: string; args: Term[]; sort: Sort; erased?: number[] };
+	export type App = { tag: "App"; head: Term; args: Term[]; sort: Sort; erased?: number[]; icit?: Elimination };
 
 	export type Term =
 		| Hole
@@ -26,9 +28,10 @@ export namespace IVL {
 		| { tag: "Str"; value: string }
 		| { tag: "Arith"; op: ArithOp; args: [Term, Term]; sort: NumSort }
 		| App
-		| { tag: "Select"; array: Term; index: Term; sort: Sort }
 		| { tag: "Row"; row: RowTerm; sort: Sort }
-		| { tag: "Prop"; value: Formula };
+		| { tag: "Prop"; value: Formula }
+		// The solver uses the carrier. Readback also needs the refinement binder and quantity.
+		| { tag: "Modal"; value: Term };
 
 	export type Formula =
 		| { tag: "True"; origin?: string }

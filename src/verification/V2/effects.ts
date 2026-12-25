@@ -212,7 +212,7 @@ const conjuncts = (formula: IVL.Formula, inherited?: string): IVL.Formula[] =>
 		.with(Patterns.Formula.And, ({ values, origin }) => values.flatMap(value => conjuncts(value, origin ?? inherited)))
 		.otherwise(f => [f.origin === undefined && inherited !== undefined ? { ...f, origin: inherited } : f]);
 
-const heads = { empty: "$empty", insert: "$insert", live: "$state.live" } as const;
+const heads = { empty: "$empty", insert: "$insert" } as const;
 
 export const State = {
 	heads,

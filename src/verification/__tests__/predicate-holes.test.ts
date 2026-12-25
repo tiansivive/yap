@@ -26,7 +26,7 @@ describe("Open predicate translation", () => {
 		});
 		assert(!Eff.failed(answer));
 		const { result, predicate } = answer;
-		expect(result).toEqual(Build.select(Build.var_("f", Build.fn([Build.Bool], Build.Bool), 0), Build.hole(predicate.val, Build.bool(true)), Build.Bool));
+		expect(result).toEqual(Build.app(Build.var_("f", Build.fn([Build.Bool], Build.Bool), 0), [Build.hole(predicate.val, Build.bool(true))], Build.Bool));
 	});
 
 	it("reports the blocking predicate when the concrete solver receives an open formula", () => {
@@ -57,7 +57,7 @@ describe("Open predicate translation", () => {
 				"test",
 				NF.Foreign.explicit(1, () => NF.Type),
 			),
-			/External "test" requires external translation/,
+			/Missing or incompatible foreign signature for test/,
 		],
 		[NF.Constructors.Var({ type: "Label", name: "field" }), /Unsupported Label variable "field"/],
 		[NF.Constructors.Flex(EB.Meta(120, 0)), /unregistered meta \?120/],

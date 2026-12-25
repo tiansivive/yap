@@ -72,9 +72,9 @@ describe("Logical binder identities", () => {
 		});
 		assert(!Eff.failed(answer));
 		const [outer, inner] = answer;
-		assert(outer.tag === "Select" && inner.tag === "Select" && outer.array.tag === "Var" && inner.array.tag === "Var");
+		assert(outer.tag === "App" && inner.tag === "App" && outer.head.tag === "Var" && inner.head.tag === "Var");
 
-		expect(outer.array.name).not.toBe(inner.array.name);
+		expect(outer.head.name).not.toBe(inner.head.name);
 	});
 
 	it.each([false, true])("combines captured predicates with an outer binding: %s", captured => {

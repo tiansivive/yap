@@ -13,16 +13,15 @@ describe("EUF term interning", () => {
 		expect(second.state.nodes.size).toBe(1);
 	});
 
-	it("interns applications after their arguments", () => {
-		const expectedNodes = 2;
+	it("interns the callee before the application arguments", () => {
+		const expectedNodes = 3;
 		const term = Build.app("f", [DSL.x], Build.Int);
 		const result = EUF.Intern.term(EUF.Intern.empty, term);
 
 		expect(result.state.nodes.size).toBe(expectedNodes);
-		match(EUF.Intern.find(result.state, "x", []))
-			.with(P.number, x => expect(EUF.Intern.find(result.state, "f", [x])).toBe(result.id))
-			.with(undefined, () => expect.fail("x should be interned before f(x)"))
-			.exhaustive();
+		match([EUF.Intern.find(result.state, "f", []), EUF.Intern.find(result.state, "x", [])])
+			.with([P.number, P.number], ([f, x]) => expect(EUF.Intern.find(result.state, "apply", [f, x])).toBe(result.id))
+			.otherwise(() => expect.fail("f and x should be interned before f(x)"));
 	});
 
 	it("threads state while interning term pairs", () => {

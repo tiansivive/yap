@@ -41,12 +41,12 @@ exports[`v2 trace presentation > replay snapshots > EUF congruence contradiction
   #3: true -> satisfied
 
 [theory] all assert (= x y): ok
-  classes: {x}  {y}  {f(x)}  {f(y)}
+  classes: {x}  {y}  {f}  {apply(f, x)}  {apply(f, y)}
   active (= x y)
   merge x = y    reason: (= x y)
-  classes: {x, y}  {f(x)}  {f(y)}
-  merge f(x) = f(y)    reason: (= x y)
-  classes: {x, y}  {f(x), f(y)}
+  classes: {x, y}  {f}  {apply(f, x)}  {apply(f, y)}
+  merge apply(f, x) = apply(f, y)    reason: (= x y)
+  classes: {x, y}  {f}  {apply(f, x), apply(f, y)}
   assert $slack((= x y)) >= 0 -> $slack((= x y)) in [0, inf]
   assert $slack((= x y)) <= 0 -> $slack((= x y)) in [0, 0]
 
@@ -276,10 +276,10 @@ exports[`v2 trace presentation > replay snapshots > quantifier UNSAT 1`] = `
   #0: true -> satisfied
 
 [theory] all assert (= (f a) 1): ok
-  classes: {a}  {f(a)}  {1}
+  classes: {f}  {a}  {apply(f, a)}  {1}
   active (= (f a) 1)
-  merge f(a) = 1    reason: (= (f a) 1)
-  classes: {a}  {f(a), 1}
+  merge apply(f, a) = 1    reason: (= (f a) 1)
+  classes: {f}  {a}  {apply(f, a), 1}
 
 [theory] all check: ok
   feasible
@@ -300,8 +300,8 @@ exports[`v2 trace presentation > replay snapshots > quantifier UNSAT 1`] = `
 
 [theory] all assert (= (f a) 1): ok
   active (= (f a) 1)
-  merge f(a) = 1    reason: (= (f a) 1)
-  classes: {a}  {f(a), 1}
+  merge apply(f, a) = 1    reason: (= (f a) 1)
+  classes: {f}  {a}  {apply(f, a), 1}
 
 [conflict] #1: ~(= (f a) 1) (quantifier:forall_f_neq_1:gen0) -- all literals false
 

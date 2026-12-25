@@ -36,8 +36,7 @@ describe("v2 quantifier triggers", () => {
 
 describe("v2 E-matching", () => {
 	it("matches a known function application in the arena", () => {
-		const a = EUF.Intern.raw(EUF.Intern.empty, "a", [], Build.Int);
-		const fa = EUF.Intern.raw(a.state, "f", [a.id], Build.Int);
+		const fa = EUF.Intern.term(EUF.Intern.empty, Build.app("f", [Build.const_("a", Build.Int)], Build.Int));
 		const trigger = Build.app("f", [DSL.x], Build.Int);
 
 		const [result] = run(EMatch.multi([trigger]), withArena(fa.state));
@@ -48,10 +47,9 @@ describe("v2 E-matching", () => {
 
 describe("v2 E-matching rounds", () => {
 	it("generates a lemma from an E-matching substitution", () => {
-		const a = EUF.Intern.raw(EUF.Intern.empty, "a", [], Build.Int);
-		const fa = EUF.Intern.raw(a.state, "f", [a.id], Build.Int);
 		const fx = Build.app("f", [DSL.x], Build.Int);
 		const f_a = Build.app("f", [Build.const_("a", Build.Int)], Build.Int);
+		const fa = EUF.Intern.term(EUF.Intern.empty, f_a);
 		const [result, state] = run(
 			EMatch.round(),
 			withArena(

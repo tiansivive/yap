@@ -134,8 +134,10 @@ const scoped = (f: IVL.Formula, accepts: (v: IVL.Binder) => boolean): boolean =>
 const term = (t: IVL.Term, accepts: (v: IVL.Binder) => boolean): boolean =>
 	match(t)
 		.with(Patterns.Term.Var, accepts)
-		.with(Patterns.Term.App, Patterns.Term.Arith, ({ args }) => args.every(arg => term(arg, accepts)))
-		.with(Patterns.Term.Select, ({ array, index }) => term(array, accepts) && term(index, accepts))
+		.with(Patterns.Term.Modal, ({ value }) => term(value, accepts))
+		.with(Patterns.Term.Prop, ({ value }) => scoped(value, accepts))
+		.with(Patterns.Term.App, ({ head, args }) => term(head, accepts) && args.every(arg => term(arg, accepts)))
+		.with(Patterns.Term.Arith, ({ args }) => args.every(arg => term(arg, accepts)))
 		.with(Patterns.Term.Num, Patterns.Term.Str, Patterns.Term.Bool, Patterns.Term.Const, () => true)
 		.otherwise(() => false);
 

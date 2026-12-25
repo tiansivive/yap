@@ -164,30 +164,26 @@ namespace Term {
 	export const of = (node: Enode.T, state: Core.State): IVL.Term =>
 		match(node.args)
 			.with([], () => Build.const_(node.head, node.sort))
-			.otherwise(args =>
-				Build.app(
-					node.head,
-					args.map(id =>
-						match(state.arena.nodes.get(id))
-							.with(undefined, () => Build.const_(`?${id}`, node.sort))
-							.otherwise(arg => of(arg, state)),
-					),
-					node.sort,
-				),
-			);
+			.otherwise(ids => {
+				const args = ids.map(id =>
+					match(state.arena.nodes.get(id))
+						.with(undefined, () => Build.const_(`?${id}`, node.sort))
+						.otherwise(arg => of(arg, state)),
+				);
+				return node.head === "apply" ? Build.app(args[0], args.slice(1), node.sort) : Build.app(node.head, args, node.sort);
+			});
 
 	export const substitute = (term: IVL.Term, replacements: ReadonlyMap<string, IVL.Term>): IVL.Term =>
 		match(term)
 			.with(Patterns.Term.Var, ({ name, sort }) => replacements.get(name) ?? Build.var_(name, sort))
 			.with(Patterns.Term.App, ({ head, args, sort }) =>
 				Build.app(
-					head,
+					substitute(head, replacements),
 					args.map(t => substitute(t, replacements)),
 					sort,
 				),
 			)
 			.with(Patterns.Term.Arith, ({ op, args, sort }) => Build.arith(op, substitute(args[0], replacements), substitute(args[1], replacements), sort))
-			.with(Patterns.Term.Select, ({ array, index, sort }) => Build.select(substitute(array, replacements), substitute(index, replacements), sort))
 			.with(Patterns.Term.Prop, () => {
 				throw new Error("Formula normalization must eliminate Prop before substitution");
 			})

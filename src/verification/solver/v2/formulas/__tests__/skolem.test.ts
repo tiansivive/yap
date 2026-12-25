@@ -15,7 +15,7 @@ describe("skolemize", () => {
 
 		match(result)
 			.with({ tag: "Forall", body: { tag: "Atom" } }, ({ body }) => {
-				expect(body.args[0]).toMatchObject({ tag: "App", head: "sk_0" });
+				expect(body.args[0]).toMatchObject({ tag: "App", head: { tag: "Const", name: "sk_0" } });
 			})
 			.otherwise(() => expect.unreachable());
 	});

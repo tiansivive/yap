@@ -186,7 +186,8 @@ describe("Psi verification", () => {
 					quoted: yield* NF.quote(ctx.env.length, inserted),
 					before: yield* term(nested),
 					after: yield* term(restored),
-					membership: yield* live(restored, ask),
+					membership: yield* live(restored, NF.Constructors.Atom("Unit"), NF.Constructors.Atom("Num"), ask),
+					effect: yield* term(carrier),
 					current: yield* term(current),
 					ask: yield* term(ask),
 					tell: yield* term(tell),
@@ -203,13 +204,23 @@ describe("Psi verification", () => {
 			func: { type: "App", icit: "Explicit", func: { type: "App", icit: "Explicit", func: { type: "Var", variable: { name: "$insert" } } } },
 		});
 		const sort = Build.uninterpreted("State");
-		expect(answer.before).toEqual(Build.app("$insert", [Build.app("$insert", [answer.current, answer.ask], sort), answer.tell], sort));
+		const insert = { tag: "Const", name: "$insert" };
+		const firstInsertion = { tag: "App", head: insert, args: [answer.effect, answer.current, answer.ask], sort };
+		expect(answer.before).toMatchObject({ tag: "App", head: insert, args: [answer.effect, firstInsertion, answer.tell], sort });
 		expect(answer.after).toEqual(answer.before);
 		expect(answer.membership).toEqual(
 			Build.or(
 				Build.atom("=", answer.tell, answer.ask),
 				Build.atom("=", answer.ask, answer.ask),
-				Build.atom("=", Build.app("$state.live", [answer.current, answer.ask], Build.Bool), Build.bool(true)),
+				Build.atom(
+					"=",
+					expect.objectContaining({
+						tag: "App",
+						head: expect.objectContaining({ tag: "Const", name: "$live" }),
+						args: [answer.current, Build.const_("Unit", Build.uninterpreted("Type")), Build.const_("Num", Build.uninterpreted("Type")), answer.ask],
+					}),
+					Build.bool(true),
+				),
 			),
 		);
 	});

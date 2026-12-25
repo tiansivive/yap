@@ -10,7 +10,7 @@ import { primopMapping, PrimOps } from "@yap/shared/lib/primitives";
 
 import type { IVL } from "../solver/ivl/types";
 import { Build } from "../solver/ivl/build";
-import type { SynthResult, VerificationArtefacts } from "./types";
+import type { SynthResult } from "./types";
 import { reader, logger, state, State, obligations, supply, hypotheses, VC, type Verification } from "./effects";
 import { noCapture } from "./utils/context";
 import { wrapPsiRequirement, extractModalities, selfify } from "./utils/refinements";
@@ -435,21 +435,24 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 			return [NF.Any, { vc: Build.true_() }] satisfies SynthResult;
 		})
 		.with({ type: "Bubble" }, function* (tm) {
-			const payload = function* (type: NF.Value): Verification<VerificationArtefacts> {
+			const carrier = function* (type: NF.Value): Verification<[NF.Value, NF.Value]> {
 				return yield* match(yield* NF.view(type))
-					.with(NF.View.Sealed(NF.Patterns.Modal), ({ value }) => payload(value.value))
-					.with(NF.View.Sealed(NF.Patterns.Existential), ({ value }) => payload(value.body.value))
-					.with(NF.View.Sealed(NF.Patterns.Effect), ({ value: { func } }) => check(tm.payload, func.arg))
+					.with(NF.View.Sealed(NF.Patterns.Modal), ({ value }) => carrier(value.value))
+					.with(NF.View.Sealed(NF.Patterns.Existential), ({ value }) => carrier(value.body.value))
+					.with(NF.View.Sealed(NF.Patterns.Effect), function* ({ value }) {
+						return [value.func.arg, value.arg] satisfies [NF.Value, NF.Value];
+					})
 					.otherwise(function* () {
 						throw new Error("Suspension requires an Effect carrier");
 					});
 			};
 			const [type, identityArtefacts] = yield* synth(tm.identity);
-			const payloadArtefacts = yield* payload(type);
+			const [payload, result] = yield* carrier(type);
+			const payloadArtefacts = yield* check(tm.payload, payload);
 			const annotation = yield* NF.evaluate(tm.ann);
 			const identity = yield* NF.evaluate(tm.identity);
 			const current = yield* state.ask();
-			const available = yield* live(current, identity);
+			const available = yield* live(current, payload, result, identity);
 			const vc = yield* obligations.record("suspend.live", yield* VC.require(available));
 			return [annotation, { vc: Build.and(identityArtefacts.vc, payloadArtefacts.vc, vc) }] satisfies SynthResult;
 		})

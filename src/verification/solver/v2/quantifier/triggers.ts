@@ -39,15 +39,13 @@ const applications = (formula: IVL.Formula): IVL.Term[] =>
 
 const terms = (term: IVL.Term): IVL.Term[] =>
 	match(term)
-		.with(Patterns.Term.App, t => [t, ...t.args.flatMap(terms)])
+		.with(Patterns.Term.App, t => [t, ...terms(t.head), ...t.args.flatMap(terms)])
 		.with(Patterns.Term.Arith, ({ args }) => [...terms(args[0]), ...terms(args[1])])
-		.with(Patterns.Term.Select, ({ array, index }) => [...terms(array), ...terms(index)])
 		.otherwise(() => []);
 
 const mentions = (term: IVL.Term, names: string[]): boolean =>
 	match(term)
 		.with(Patterns.Term.Var, ({ name }) => names.includes(name))
-		.with(Patterns.Term.App, ({ args }) => args.some(arg => mentions(arg, names)))
+		.with(Patterns.Term.App, ({ head, args }) => mentions(head, names) || args.some(arg => mentions(arg, names)))
 		.with(Patterns.Term.Arith, ({ args }) => args.some(arg => mentions(arg, names)))
-		.with(Patterns.Term.Select, ({ array, index }) => mentions(array, names) || mentions(index, names))
 		.otherwise(() => false);

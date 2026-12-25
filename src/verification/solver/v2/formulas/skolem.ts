@@ -124,13 +124,12 @@ namespace Term {
 			)
 			.with(Patterns.Term.App, ({ head, args, sort }) =>
 				Build.app(
-					head,
+					substitute(head, sub),
 					args.map(a => substitute(a, sub)),
 					sort,
 				),
 			)
 			.with(Patterns.Term.Arith, ({ op, args, sort }) => Build.arith(op, substitute(args[0], sub), substitute(args[1], sub), sort))
-			.with(Patterns.Term.Select, ({ array, index, sort }) => Build.select(substitute(array, sub), substitute(index, sub), sort))
 			.with(Patterns.Term.Prop, () => {
 				throw new Error("Formula normalization must eliminate Prop before substitution");
 			})

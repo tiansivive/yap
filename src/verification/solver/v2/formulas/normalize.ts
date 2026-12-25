@@ -42,13 +42,13 @@ export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): I
 					const env = new Map([[definition.param.name, hole.arg]]);
 					return Lift.term(Build.prop(Substitute.formula(definition.body, env)), body, origin);
 				})
+				.with(Patterns.Term.Modal, ({ value }) => Lift.term(value, body, origin))
 				.with(Patterns.Term.Prop, ({ value }) => {
 					const condition = visit(value);
 					return Build.orWithOrigin([Build.and(condition, body(Build.bool(true))), Build.and(Build.not(condition), body(Build.bool(false)))], origin);
 				})
-				.with(Patterns.Term.App, app => Lift.args(Build.logical(app), terms => body(Build.app(app.head, terms, app.sort)), origin))
+				.with(Patterns.Term.App, app => Lift.args([app.head, ...Build.logical(app)], ([head, ...args]) => body(Build.app(head, args, app.sort)), origin))
 				.with(Patterns.Term.Arith, ({ op, args, sort }) => Lift.args(args, ([left, right]) => body(Build.arith(op, left, right, sort)), origin))
-				.with(Patterns.Term.Select, ({ array, index, sort }) => Lift.args([array, index], ([a, i]) => body(Build.select(a, i, sort)), origin))
 				.with(Patterns.Term.Row, ({ row, sort }) => Lift.row(row, fields => body(Build.row(fields, sort)), origin))
 				.with(Patterns.Term.Var, Patterns.Term.Const, Patterns.Term.Num, Patterns.Term.Bool, Patterns.Term.Str, body)
 				.exhaustive(),
@@ -83,10 +83,9 @@ export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): I
 		term: (term: IVL.Term): boolean =>
 			match(term)
 				.with(Patterns.Term.Hole, hole => assignment?.has(hole.kappa) || reject(hole))
-				.with(Patterns.Term.Prop, () => true)
-				.with(Patterns.Term.App, app => !!app.erased?.length || app.args.some(Pending.term))
+				.with(Patterns.Term.Modal, Patterns.Term.Prop, () => true)
+				.with(Patterns.Term.App, app => !!app.erased?.length || Pending.term(app.head) || app.args.some(Pending.term))
 				.with(Patterns.Term.Arith, ({ args }) => args.some(Pending.term))
-				.with(Patterns.Term.Select, ({ array, index }) => Pending.term(array) || Pending.term(index))
 				.with(Patterns.Term.Row, ({ row }) => Pending.row(row))
 				.with(Patterns.Term.Var, Patterns.Term.Const, Patterns.Term.Num, Patterns.Term.Bool, Patterns.Term.Str, () => false)
 				.exhaustive(),

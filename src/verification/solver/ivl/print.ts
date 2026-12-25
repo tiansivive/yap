@@ -35,10 +35,10 @@ export namespace Print {
 			.with({ tag: "Arith" }, ({ op, args: [l, r] }) => `(${op} ${term(l)} ${term(r)})`)
 			.with({ tag: "App" }, app => {
 				const args = Build.logical(app);
-				return args.length === 0 ? app.head : `(${app.head} ${args.map(term).join(" ")})`;
+				return args.length === 0 ? term(app.head) : `(${term(app.head)} ${args.map(term).join(" ")})`;
 			})
-			.with({ tag: "Select" }, ({ array, index }) => `(select ${term(array)} ${term(index)})`)
 			.with({ tag: "Row" }, ({ row }) => rowTerm(row))
+			.with(Patterns.Term.Modal, ({ value }) => `(modal ${term(value)})`)
 			.with(Patterns.Term.Prop, ({ value }) => formula(value))
 			.exhaustive();
 
