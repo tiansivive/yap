@@ -12,24 +12,6 @@ import type { Handling } from "../effects";
 
 export const nf_tag: unique symbol = Symbol("NF");
 
-export type Parameter = { type: "Pi"; icit: Implicitness } | { type: "Psi" | "Phi" };
-export type Telescope = readonly Parameter[];
-
-export const Telescope = {
-	/** Both implicit and explicit Π binders contribute to arity. Saturation accounts for the whole telescope. */
-	arity: (binders: Telescope) => binders.filter(binder => binder.type === "Pi").length,
-};
-
-export const elimination = (binder: Parameter): Elimination => (binder.type === "Pi" ? binder.icit : binder.type);
-
-export type Foreign = { binders: Telescope; compute?: (...args: Value[]) => Value };
-export const Foreign = {
-	explicit: (arity: number, compute?: Foreign["compute"]): Foreign => ({
-		binders: Array.from({ length: arity }, (): Parameter => ({ type: "Pi", icit: "Explicit" })),
-		compute,
-	}),
-};
-
 export type Value = Types.Brand<typeof nf_tag, Constructor> & { id: number };
 type Constructor =
 	| { type: "Var"; variable: Variable }
@@ -105,6 +87,24 @@ export type Closure =
 	| { type: "Closure"; ctx: EB.Context; term: EB.Term }
 	| { type: "PrimOp"; ctx: EB.Context; term: EB.Term; arity: number; compute: (...args: Value[]) => Value }
 	| { type: "Continuation"; ctx: EB.Context; term: EB.Term; captured: EB.NF.Captured };
+
+export type Parameter = Pick<Extract<Binder, { type: "Pi" }>, "type" | "icit"> | Pick<Extract<Binder, { type: "Psi" | "Phi" }>, "type">;
+export type Telescope = readonly Parameter[];
+
+export const Telescope = {
+	/** Both implicit and explicit Π binders contribute to arity. Saturation accounts for the whole telescope. */
+	arity: (t: Telescope) => t.filter(binder => binder.type === "Pi").length,
+};
+
+export const elimination = (p: Parameter): Elimination => (p.type === "Pi" ? p.icit : p.type);
+
+export type Foreign = { binders: Telescope; compute?: (...args: Value[]) => Value };
+export const Foreign = {
+	explicit: (arity: number, compute?: Foreign["compute"]): Foreign => ({
+		binders: Array.from({ length: arity }, (): Parameter => ({ type: "Pi", icit: "Explicit" })),
+		compute,
+	}),
+};
 
 export type Modalities = Modal.Annotations<Value>;
 
