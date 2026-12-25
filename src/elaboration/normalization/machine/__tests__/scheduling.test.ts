@@ -16,7 +16,7 @@ type Program<A> = Eff.Eff<Ambient | Stack.Actions<Scope, number>, A>;
 
 const outer: Scope = { env: "outer", mode: "full" };
 const fuel = 1_000;
-const { Do, step, group } = notation<Scope, number, Ambient>(Scope.ask);
+const { Do, step, group, traverse } = notation<Scope, number, Ambient>(Scope.ask);
 
 const machine = <A>(work: Program<Machine<A>>) => {
 	const program = function* (): Program<A> {
@@ -56,6 +56,26 @@ const record = function* <A>(label: string, work: Program<Machine<A>>): Program<
 	yield* Trace.tell([label]);
 	return yield* work;
 };
+
+describe("traversal", () => {
+	it("finishes each item's scheduled work before starting the next item", () => {
+		const program = traverse(
+			[10, 20],
+			(value, i) =>
+				record(
+					`start ${i}`,
+					step(() => record(`finish ${i}`, evaluate(value + i))),
+				),
+			Stack.fill,
+		);
+
+		expect(machine(program)).toEqual({ value: [10, 21], trace: ["start 0", "finish 0", "start 1", "finish 1"] });
+	});
+
+	it("passes an empty result to the continuation for zero arguments", () => {
+		expect(machine(traverse([], evaluate, Stack.fill)).value).toEqual([]);
+	});
+});
 
 describe("dependent scheduling", () => {
 	it("runs an empty chain's body with empty bindings during the drive", () => {

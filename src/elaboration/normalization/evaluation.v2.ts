@@ -15,7 +15,7 @@ import { display } from "./syntax/pretty";
 
 import * as Stack from "./machine/actions";
 import type { Blame, Mark } from "./machine/frames";
-import { Do, group, result, scope, step, type Evaluation, type Machine, type Scope, type Handling } from "./effects";
+import { Do, group, result, scope, step, traverse, type Evaluation, type Machine, type Scope, type Handling } from "./effects";
 import * as Quoting from "./quoting";
 import * as NbE from "./nbe";
 
@@ -1149,8 +1149,9 @@ export const schedule = {
 				Do.let("forced", () => schedule.force(func)).in(({ forced }) => (forced === func ? result(value) : schedule.reduce(forced, arg, appIcit))),
 			)
 			.with(NF.Patterns.External, NF.External.saturated, call =>
-				group(
-					call.args.map((arg, i) => () => (call.binders[i].type === "Pi" ? schedule.force(arg) : result(arg))),
+				traverse(
+					call.args,
+					(arg, i) => (call.binders[i].type === "Pi" ? schedule.force(arg) : result(arg)),
 					forced => {
 						const changed = forced.some((arg, i) => arg !== call.args[i]);
 						const next = changed ? NF.Constructors.External(call.name, call, forced) : call;
