@@ -193,25 +193,20 @@ const application = function* (nf: NF.Value, input: IVL.Term, icit: Elimination)
 		});
 };
 
-function* specialize(type: NF.Value | undefined, args: NF.Value[], i = 0): Verification<NF.Value | undefined> {
-	if (!type || i === args.length) {
-		return type;
-	}
-	return yield* match(yield* NF.view(type))
-		.with(NF.View.Sealed(NF.Patterns.Psi), NF.View.Sealed(NF.Patterns.Phi), NF.View.Sealed(NF.Patterns.Pi), function* ({ value: { binder, closure } }) {
-			const next = yield* NF.apply(binder, closure, args[i]);
-			return yield* specialize(next, args, i + 1);
-		})
-		.otherwise(() => Eff.of(undefined));
-}
-
 const external = function* ({ name, args, binders }: NF.External): Verification<IVL.Term> {
 	const ctx = yield* reader.ask();
-	const signature = ctx.imports[primopMapping[name] ?? name]?.[1];
-	const type = yield* specialize(signature, args);
-	if (!signature || !type) {
+	const incompatible = (): never => {
 		throw new Error(`Missing or incompatible foreign signature for ${name}`);
-	}
+	};
+	const signature = ctx.imports[primopMapping[name] ?? name]?.[1] ?? incompatible();
+	// Later binders and the result sort may depend on earlier arguments.
+	const type = yield* Eff.foldM(args, signature, function* (type, arg) {
+		return yield* match(yield* NF.view(type))
+			.with(NF.View.Sealed(NF.Patterns.Psi), NF.View.Sealed(NF.Patterns.Phi), NF.View.Sealed(NF.Patterns.Pi), ({ value: { binder, closure } }) =>
+				NF.apply(binder, closure, arg),
+			)
+			.otherwise(incompatible);
+	});
 	const head = Build.const_(name, yield* mkSort(signature));
 	if (args.length === 0) {
 		return head;
@@ -428,38 +423,44 @@ export const scope = function* <A>(name: string, binder: EB.Binder, annotation: 
 	);
 };
 
-/* The annotation is read in the binder's outer scope; its refinement is translated inside that binder. */
-export const bindings = function* (name: string, annotation: NF.Value, level?: number): Verification<Hypothesis[]> {
+type Binding = { local: string } | { witness: string };
+
+export const bindings = function* (binding: Binding, annotation: NF.Value): Verification<Hypothesis[]> {
+	// Only a lexical declaration can be captured by readback. Opening existentials changes the working depth.
 	const ctx = yield* reader.ask();
-	return yield* match(yield* NF.view(annotation))
-		.with(NF.View.Sealed({ type: "Existential" }), function* ({ value: ex }): Verification<Hypothesis[]> {
-			const existential = yield* supply.freshFrom(ex.variable);
-			const inner = yield* reader.local(
-				() => ex.body.ctx,
-				scope(existential, { type: "Pi", variable: ex.variable }, ex.annotation, bindings(name, ex.body.value, level)),
-			);
-			const outer = yield* reader.local(() => ex.body.ctx, bindings(existential, ex.annotation));
-			return [...outer, ...inner];
-		})
-		.with(NF.View.Sealed(NF.Patterns.Pi), NF.View.Sealed(NF.Patterns.Psi), () => Eff.of<Hypothesis[]>([]))
-		.with(NF.View.Sealed(NF.Patterns.Modal), function* ({ value: { modalities } }) {
-			const sort = yield* mkSort(annotation);
-			const value = NF.Constructors.Rigid(ctx.env.length);
-			const phi = yield* scope(
-				name,
-				{ type: "Pi", variable: name },
-				annotation,
-				(function* () {
-					const applied = yield* NF.reduce(modalities.liquid, value, "Explicit");
-					return yield* formula(applied);
-				})(),
-			);
-			return [{ binder: { name, sort, level }, premise: phi }];
-		})
-		.otherwise(function* () {
-			const sort = yield* mkSort(annotation);
-			return [{ binder: { name, sort, level } }];
-		});
+	const target = match(binding)
+		.with({ local: P.string }, ({ local }) => ({ name: local, level: ctx.env.length }))
+		.with({ witness: P.string }, ({ witness }) => ({ name: witness }))
+		.exhaustive();
+	return yield* open(annotation);
+
+	function* open(type: NF.Value): Verification<Hypothesis[]> {
+		return yield* match(yield* NF.view(type))
+			.with(NF.View.Sealed({ type: "Existential" }), function* ({ value: ex }): Verification<Hypothesis[]> {
+				const witness = yield* supply.freshFrom(ex.variable);
+				const inner = yield* reader.local(() => ex.body.ctx, scope(witness, { type: "Pi", variable: ex.variable }, ex.annotation, open(ex.body.value)));
+				const outer = yield* reader.local(() => ex.body.ctx, bindings({ witness }, ex.annotation));
+				return [...outer, ...inner];
+			})
+			.with(NF.View.Sealed(NF.Patterns.Pi), NF.View.Sealed(NF.Patterns.Psi), () => Eff.of<Hypothesis[]>([]))
+			.with(NF.View.Sealed(NF.Patterns.Modal), function* ({ value: { modalities } }) {
+				const sort = yield* mkSort(type);
+				const value = NF.Constructors.Rigid((yield* reader.ask()).env.length);
+				const premise = yield* scope(
+					target.name,
+					{ type: "Pi", variable: target.name },
+					type,
+					(function* () {
+						const applied = yield* NF.reduce(modalities.liquid, value, "Explicit");
+						return yield* formula(applied);
+					})(),
+				);
+				return [{ binder: { ...target, sort }, premise }];
+			})
+			.otherwise(function* () {
+				return [{ binder: { ...target, sort: yield* mkSort(type) } }];
+			});
+	}
 };
 
 export const quantify = function* ([entry, ...rest]: Hypothesis[], goal: IVL.Formula): Verification<IVL.Formula> {

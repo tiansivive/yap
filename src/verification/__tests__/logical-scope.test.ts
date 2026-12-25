@@ -10,7 +10,7 @@ import * as Q from "@yap/shared/modalities/multiplicity";
 import * as Row from "@yap/shared/rows";
 import { elaborateModule } from "../../elaboration/__tests__/module";
 import { run } from "../V2/effects";
-import { formula, scope, term } from "../V2/logic/translate";
+import { bindings, formula, scope, term } from "../V2/logic/translate";
 import { meet } from "../V2/utils/refinements";
 import { subtype } from "../V2/subtype";
 import { VerificationServiceV2 } from "../V2/service";
@@ -21,6 +21,17 @@ import { ground } from "../solver/v2/quantifier/mbqi/grounding";
 import { Validity } from "../validity";
 
 describe("Logical binder identities", () => {
+	it("keeps a local's declaration level when opening an existential witness", () => {
+		const num = NF.Constructors.Atom("Num");
+		const ctx = EB.bind(defaultContext, { type: "Pi", variable: "n" }, num);
+		const type = NF.Constructors.Exists("w", num, { ctx, value: num });
+		const { answer } = run(ctx, {}, () => bindings({ local: "x" }, type));
+		assert(!Eff.failed(answer));
+		const [witness, local] = answer;
+		expect(witness.binder.level).toBeUndefined();
+		expect(local.binder).toEqual({ name: "x", sort: Build.Real, level: ctx.env.length });
+	});
+
 	it("distinguishes repeated names in the initial context", () => {
 		const num = NF.Constructors.Lit({ type: "Atom", value: "Num" });
 		const ctx = ["x", "x"].reduce((ctx, variable) => EB.bind(ctx, { type: "Pi", variable }, num), defaultContext);

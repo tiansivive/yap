@@ -243,7 +243,7 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 
 		.with([{ type: "Existential" }, P._], function* ([sig, ty]) {
 			const name = yield* supply.freshFrom(sig.variable);
-			const entries = yield* bindings(name, sig.annotation);
+			const entries = yield* bindings({ witness: name }, sig.annotation);
 			const vc = yield* hypotheses.local(
 				VC.extend(...entries),
 				scope(name, { type: "Pi", variable: sig.variable }, sig.annotation, subtype(sig.body.value, ty)),

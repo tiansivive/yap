@@ -251,13 +251,13 @@ export const check = function* (tm: EB.Term, ty: NF.Value): Verification<Verific
 					})
 					.otherwise(function* ([[variable, binderTy], ...rest]) {
 						const name = yield* supply.freshFrom(variable);
-						const entries = yield* bindings(name, binderTy, (yield* reader.ask()).env.length);
+						const entries = yield* bindings({ local: name }, binderTy);
 						const vc = yield* hypotheses.local(VC.extend(...entries), scope(name, { type: "Lambda", variable }, binderTy, telescope(rest)));
 						return yield* quantify(entries, vc);
 					});
 			};
 
-			const matched = yield* bindings(yield* supply.freshNum(), met);
+			const matched = yield* bindings({ witness: yield* supply.freshNum() }, met);
 			const branchVC = yield* hypotheses.local(VC.extend(...matched), telescope(binders));
 			const vc = yield* quantify(matched, branchVC);
 			const combinedVc = Build.and(scrutineeArtefacts.vc, patternArtefacts.vc, vc);
