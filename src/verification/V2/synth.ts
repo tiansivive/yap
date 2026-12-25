@@ -1,4 +1,4 @@
-import { isMatching, match, P } from "ts-pattern";
+import { match, P } from "ts-pattern";
 import assert from "node:assert";
 
 import * as EB from "@yap/elaboration";
@@ -213,16 +213,14 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 								}
 							})
 							.otherwise(function* () {});
-						const requirement = psi.binder.requirement;
-						const known = requirement && isMatching(NF.View.Sealed(NF.Patterns.Lambda), yield* NF.view(requirement));
-						const domain = known ? psi.binder.annotation : wrapPsiRequirement(psi.binder);
-						const artefacts = yield* reader.local(_ => ctx, check(arg, domain));
+						const { binder, closure } = psi;
+						const artefacts = yield* reader.local(_ => ctx, check(arg, binder.annotation));
 						const value = yield* reader.local(_ => ctx, NF.evaluate(arg));
-						const out = yield* NF.apply(psi.binder, psi.closure, value);
-						if (!known) {
+						const out = yield* NF.apply(binder, closure, value);
+						if (!binder.requirement) {
 							return [out, artefacts] satisfies SynthResult;
 						}
-						const required = yield* NF.reduce(requirement, value, "Explicit");
+						const required = yield* NF.reduce(binder.requirement, value, "Explicit");
 						const vc = yield* VC.require(yield* formula(required));
 						return [out, { vc: Build.and(artefacts.vc, vc) }] satisfies SynthResult;
 					})

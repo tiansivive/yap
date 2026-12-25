@@ -55,6 +55,16 @@ describe("Inferred preconditions at the next call", () => {
 		).toEqual({ bound: "valid", f: "valid", odd: "valid", even: "invalid" });
 	});
 
+	it("carries an inferred state requirement through a second declaration", () => {
+		expect(
+			verify(String.raw`foreign Fetch: Effect String Num;
+			let fetch = \key -> suspend @Fetch key;
+			let relay = \key -> fetch key;
+			let guarded: (s |- key: String [| \v -> live s Fetch |]) -> Num = \key -> relay key;
+			let missing = relay "config";`),
+		).toEqual({ fetch: "valid", relay: "valid", guarded: "valid", missing: "invalid" });
+	});
+
 	it("specializes both type arguments of a suspended effect", () => {
 		expect(
 			verify(String.raw`foreign E: Effect Unit Num;
@@ -66,15 +76,14 @@ describe("Inferred preconditions at the next call", () => {
 
 	it("retains an implicit application of a bound effect constructor", () => {
 		const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-		expect(
-			verify(String.raw`foreign Limit: Num -> Effect Unit Num;
+		const results = verify(String.raw`foreign Limit: Num -> Effect Unit Num;
 			let f = \(mk: ((Num [| \v -> true |]) => Effect Unit Num) [| \v -> true |]) (u: Unit) -> suspend @(mk @1) u;
 			let missing = f (\n => Limit n) !;
 			let matching = with (Limit 1): (\p k -> k 7) in f (\n => Limit n) !;
-			let different = with (Limit 2): (\p k -> k 7) in f (\n => Limit n) !;`),
-		).toEqual({ f: "valid", missing: "invalid", matching: "valid", different: "invalid" });
+			let different = with (Limit 2): (\p k -> k 7) in f (\n => Limit n) !;`);
 		expect(warning).toHaveBeenCalledWith(expect.stringContaining("Inferred fn as a modal type"));
 		warning.mockRestore();
+		expect(results).toEqual({ f: "valid", missing: "invalid", matching: "valid", different: "invalid" });
 	});
 
 	it("propagates a Boolean formula in argument position", () => {

@@ -18,10 +18,10 @@ export const wrapPsiRequirement = (binder: NF.Binder): NF.Value =>
 	binder.type === "Psi" && binder.requirement ? NF.Constructors.Modal(binder.annotation, { quantity: Q.Many, liquid: binder.requirement }) : binder.annotation;
 
 /** Add predicate holes at the unrefined inputs of a callback. */
-export function* propagate(type: NF.Value, afterState = false): Verification<NF.Value> {
+export function* propagate(type: NF.Value): Verification<NF.Value> {
 	return yield* match(yield* NF.view(type))
 		.with(NF.View.Sealed(NF.Patterns.Modal), function* ({ value: modal }) {
-			const inner = yield* propagate(modal.value, afterState);
+			const inner = yield* propagate(modal.value);
 			// Propagation returns a first-order type by reference and rebuilds each callback.
 			if (inner === modal.value) {
 				return type;
@@ -39,18 +39,13 @@ export function* propagate(type: NF.Value, afterState = false): Verification<NF.
 			const requirement = binder.requirement ?? NF.Constructors.Flex(yield* EB.Liquid.hole(binder.annotation));
 			return yield* propagateBody({ ...binder, requirement }, closure);
 		})
-		// An explicit source arrow starts with Psi. A bare core Pi (e.g. a resumption) already specifies its domain.
-		.with(
-			NF.View.Sealed(NF.Patterns.Pi),
-			({ value }) => afterState || value.binder.icit === "Implicit",
-			function* ({ value: { binder, closure } }) {
-				const domain = binder.annotation;
-				const annotation = isMatching(NF.View.Sealed(P.union(NF.Patterns.Modal, NF.Patterns.Psi, NF.Patterns.Pi)), yield* NF.view(domain))
-					? yield* propagate(domain)
-					: NF.Constructors.Modal(domain, { quantity: Q.Many, liquid: NF.Constructors.Flex(yield* EB.Liquid.hole(domain)) });
-				return yield* propagateBody({ ...binder, annotation }, closure);
-			},
-		)
+		.with(NF.View.Sealed(NF.Patterns.Pi), function* ({ value: { binder, closure } }) {
+			const domain = binder.annotation;
+			const annotation = isMatching(NF.View.Sealed(P.union(NF.Patterns.Modal, NF.Patterns.Psi, NF.Patterns.Pi)), yield* NF.view(domain))
+				? yield* propagate(domain)
+				: NF.Constructors.Modal(domain, { quantity: Q.Many, liquid: NF.Constructors.Flex(yield* EB.Liquid.hole(domain)) });
+			return yield* propagateBody({ ...binder, annotation }, closure);
+		})
 		.otherwise(function* () {
 			return type;
 		});
@@ -59,7 +54,7 @@ export function* propagate(type: NF.Value, afterState = false): Verification<NF.
 function* propagateBody(binder: NF.Binder, closure: NF.Closure): Verification<NF.Value> {
 	const ctx = EB.bind(yield* reader.ask(), binder, binder.annotation);
 	const body = yield* NF.apply(binder, closure, ctx.env[0].nf);
-	const result = yield* reader.local(() => ctx, propagate(body, binder.type === "Psi"));
+	const result = yield* reader.local(() => ctx, propagate(body));
 	return NF.mk({ type: "Abs", binder, closure: yield* NF.closeVal(result) });
 }
 

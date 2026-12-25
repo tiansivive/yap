@@ -71,21 +71,26 @@ describe("Open predicate translation", () => {
 		const { tm, ty, ctx, registry } = declaration.elaborated;
 		const { answer } = VerificationServiceV2().letdec("twice", tm, ty, ctx, registry);
 		assert(!Eff.failed(answer) && answer.vc.tag === "Forall" && answer.vc.body.tag === "And");
-		const uses = answer.vc.body.values.flatMap(clause => {
-			assert(clause.tag === "Forall" && clause.body.tag === "Implies");
-			const { left, right } = clause.body;
-			assert(left.tag === "Atom" && right.tag === "Atom");
-			const [bound, argument] = left.args;
-			if (argument.tag !== "Str") {
-				return [];
-			}
-			const [predicate] = right.args;
-			assert(bound.tag === "Var" && predicate.tag === "Hole");
-			expect(clause.binders[0].name).toBe(bound.name);
-			expect(predicate.arg).toEqual(bound);
-			expect(Print.term(predicate)).toBe(`κ${predicate.kappa}(${bound.name})`);
-			return [{ argument: argument.value, binder: bound.name, kappa: predicate.kappa }];
-		});
+		const [state] = answer.vc.binders;
+		const requirements = answer.vc.body.values.filter(clause => clause.tag === "Atom");
+		expect(requirements).toHaveLength(2);
+		expect(requirements[0]).toMatchObject({ op: "=", args: [{ tag: "Hole", arg: { tag: "Var", ...state } }, Build.bool(true)] });
+		expect(requirements[1]).toEqual(requirements[0]);
+		const uses = answer.vc.body.values
+			.filter(clause => clause.tag !== "Atom")
+			.map(clause => {
+				assert(clause.tag === "Forall" && clause.body.tag === "Implies");
+				const { left, right } = clause.body;
+				assert(left.tag === "Atom" && right.tag === "Atom");
+				const [bound, argument] = left.args;
+				assert(argument.tag === "Str");
+				const [predicate] = right.args;
+				assert(bound.tag === "Var" && predicate.tag === "Hole");
+				expect(clause.binders[0].name).toBe(bound.name);
+				expect(predicate.arg).toEqual(bound);
+				expect(Print.term(predicate)).toBe(`κ${predicate.kappa}(${bound.name})`);
+				return { argument: argument.value, binder: bound.name, kappa: predicate.kappa };
+			});
 		expect(uses.map(use => use.argument)).toEqual(["alpha", "beta"]);
 		expect(uses[0].kappa).toBe(uses[1].kappa);
 		expect(uses[0].binder).not.toBe(uses[1].binder);
