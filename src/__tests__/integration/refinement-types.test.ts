@@ -9,15 +9,30 @@ const Verdict = {
 };
 
 describe("Language Tour — Refinement Types", () => {
-	test("carries inferred preconditions to later declarations", () => {
+	test("specializes an inferred bound at each call", () => {
 		const result = runScript(String.raw`
 			let below: (n: Num) -> (x: Num [| \v -> v < n |]) -> Num = \n x -> x;
 			let f = \n x -> below n x;
+
 			let good = f 10 7;
-			let bad = f 5 7;`);
+			let bad = f 5 7;
+		`);
 		expect(Verdict.validity(result, "f")).toBe("valid");
 		expect(Verdict.validity(result, "good")).toBe("valid");
 		expect(Verdict.validity(result, "bad")).toBe("invalid");
+	});
+
+	test("checks an inferred effect requirement at the call site", () => {
+		const result = runScript(String.raw`
+			foreign Ask: Effect Unit Num;
+			let ask = \u -> suspend @Ask u;
+
+			let guarded: (s |- u: Unit [| \v -> live s Ask |]) -> Num = \u -> ask u;
+			let missing = ask !;
+		`);
+		expect(Verdict.validity(result, "ask")).toBe("valid");
+		expect(Verdict.validity(result, "guarded")).toBe("valid");
+		expect(Verdict.validity(result, "missing")).toBe("invalid");
 	});
 
 	test("basic refinements", async () => {

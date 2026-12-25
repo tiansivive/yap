@@ -46,10 +46,10 @@ describe("Branch contracts", () => {
 			[
 				[true, "yes"],
 				[false, "no"],
-			].map(([value, key]) => [
+			].map(([value, key], i) => [
 				{ tag: "Atom" },
 				{ tag: "Atom", args: [{ tag: "Var" }, { tag: "Bool", value }] },
-				{ tag: "Atom", args: [{ tag: "Var" }, { tag: "Str", value: key }] },
+				{ tag: "Atom", args: [uses[i].hole.arg, { tag: "Str", value: key }] },
 			]),
 		);
 	});

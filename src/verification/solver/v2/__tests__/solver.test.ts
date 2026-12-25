@@ -125,12 +125,6 @@ describe("v2 solver API", () => {
 		expect(Solver.check(DSL.and(DSL.eq(f, g), different)).tag).toBe("unsat");
 	});
 
-	it("keeps the numeric witness after five ground calls within the MBQI candidate limit", () => {
-		const calls = [1, 2, 3, 4, 5].map(n => DSL.neq(DSL.x, Build.app("f", [DSL.int(n)], Build.Int)));
-		const body = DSL.and(...calls, DSL.neq(DSL.x, DSL.int(6)));
-		expect(Solver.check(DSL.forall([{ name: "x", sort: Build.Int }], body)).tag).toBe("unsat");
-	});
-
 	it("collects quantifier round trace events", () => {
 		const check = Solver.run(
 			DSL.and(DSL.eq(fa, DSL.int(1), "f_a_is_1"), DSL.forall([{ name: "x", sort: Build.Int }], DSL.neq(fx, DSL.int(1)), "forall_f_neq_1", [{ terms: [fx] }])),

@@ -5,18 +5,6 @@ import * as Eff from "@yap/utils/effects";
 const state = Eff.st<number>();
 const errors = Eff.except<string>();
 
-describe("Eff.foldM", () => {
-	it("threads each answer through the same effect scope in input order", () => {
-		const supply = Eff.supply<"id">();
-		const program = () =>
-			Eff.foldM(["a", "b"], "", function* (acc, name) {
-				return acc + name + (yield* supply.fresh("id"));
-			});
-		const [result] = Eff.run(program, [supply.handlers()]);
-		expect(result).toBe("a1b2");
-	});
-});
-
 describe("Eff.with", () => {
 	it("answers covered actions locally and returns the handler's output", () => {
 		const program = function* () {

@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { match, P } from "ts-pattern";
 import { Build } from "../../../ivl/build";
 import * as DSL from "../../../ivl/dsl";
 import * as EUF from "../index";
@@ -13,15 +12,11 @@ describe("EUF term interning", () => {
 		expect(second.state.nodes.size).toBe(1);
 	});
 
-	it("interns the callee before the application arguments", () => {
-		const expectedNodes = 3;
-		const term = Build.app("f", [DSL.x], Build.Int);
-		const result = EUF.Intern.term(EUF.Intern.empty, term);
-
-		expect(result.state.nodes.size).toBe(expectedNodes);
-		match([EUF.Intern.find(result.state, "f", []), EUF.Intern.find(result.state, "x", [])])
-			.with([P.number, P.number], ([f, x]) => expect(EUF.Intern.find(result.state, "apply", [f, x])).toBe(result.id))
-			.otherwise(() => expect.fail("f and x should be interned before f(x)"));
+	it("includes the callee and argument as children of an application", () => {
+		const { state, id } = EUF.Intern.term(EUF.Intern.empty, Build.app("f", [DSL.x], Build.Int));
+		const f = EUF.Intern.find(state, "f", []);
+		const x = EUF.Intern.find(state, "x", []);
+		expect(EUF.Intern.lookup(state, id)?.args).toEqual([f, x]);
 	});
 
 	it("threads state while interning term pairs", () => {

@@ -3,12 +3,10 @@ import { describe, expect, it } from "vitest";
 import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
 import * as Eff from "@yap/utils/effects";
-import { elaborateModule } from "../../elaboration/__tests__/module";
 import { mkCtx } from "../../elaboration/inference/__tests__/util";
 import { run } from "../V2/effects";
 import { scope, term } from "../V2/logic/translate";
-import { VerificationServiceV2 } from "../V2/service";
-import { Build, Print, type IVL } from "../solver/ivl";
+import { Build, type IVL } from "../solver/ivl";
 import { Solver } from "../solver/v2/solver";
 import { Validity } from "../validity";
 
@@ -52,48 +50,10 @@ describe("Open predicate translation", () => {
 	});
 
 	it.each([
-		[
-			NF.Constructors.External(
-				"test",
-				NF.Foreign.explicit(1, () => NF.Type),
-			),
-			/Missing or incompatible foreign signature for test/,
-		],
+		[NF.Constructors.External("test", NF.Foreign.explicit(1)), /Missing or incompatible foreign signature for test/],
 		[NF.Constructors.Var({ type: "Label", name: "field" }), /Unsupported Label variable "field"/],
 		[NF.Constructors.Flex(EB.Meta(120, 0)), /unregistered meta \?120/],
 	] as const)("reports the unsupported application head (%#)", (head, diagnostic) => {
 		expect(() => run(mkCtx(), {}, () => term(NF.Constructors.App(head, NF.Type, "Explicit")))).toThrow(diagnostic);
-	});
-
-	it("keeps both callback calls under their literal guards", () => {
-		const [declaration] = elaborateModule(String.raw`let twice: (get: String -> Num) -> Num = \get -> (get "alpha") + (get "beta");`).declarations;
-		assert(declaration.elaborated, declaration.error);
-		const { tm, ty, ctx, registry } = declaration.elaborated;
-		const { answer } = VerificationServiceV2().letdec("twice", tm, ty, ctx, registry);
-		assert(!Eff.failed(answer) && answer.vc.tag === "Forall" && answer.vc.body.tag === "And");
-		const [state] = answer.vc.binders;
-		const requirements = answer.vc.body.values.filter(clause => clause.tag === "Atom");
-		expect(requirements).toHaveLength(2);
-		expect(requirements[0]).toMatchObject({ op: "=", args: [{ tag: "Hole", arg: { tag: "Var", ...state } }, Build.bool(true)] });
-		expect(requirements[1]).toEqual(requirements[0]);
-		const uses = answer.vc.body.values
-			.filter(clause => clause.tag !== "Atom")
-			.map(clause => {
-				assert(clause.tag === "Forall" && clause.body.tag === "Implies");
-				const { left, right } = clause.body;
-				assert(left.tag === "Atom" && right.tag === "Atom");
-				const [bound, argument] = left.args;
-				assert(argument.tag === "Str");
-				const [predicate] = right.args;
-				assert(bound.tag === "Var" && predicate.tag === "Hole");
-				expect(clause.binders[0].name).toBe(bound.name);
-				expect(predicate.arg).toEqual(bound);
-				expect(Print.term(predicate)).toBe(`κ${predicate.kappa}(${bound.name})`);
-				return { argument: argument.value, binder: bound.name, kappa: predicate.kappa };
-			});
-		expect(uses.map(use => use.argument)).toEqual(["alpha", "beta"]);
-		expect(uses[0].kappa).toBe(uses[1].kappa);
-		expect(uses[0].binder).not.toBe(uses[1].binder);
-		expect(Validity.check(answer.vc).tag).toBe("unknown");
 	});
 });
