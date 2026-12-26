@@ -7,6 +7,7 @@ import * as O from "fp-ts/Option";
 import { match } from "ts-pattern";
 import type * as Horn from "../../horn";
 import type { IVL } from "../ivl/types";
+import * as Arithmetic from "./arithmetic";
 import { CDCL, Clause, type Result as CDCLResult } from "./cdcl";
 import * as Core from "./core";
 import type * as Encoding from "./encoding";
@@ -92,6 +93,14 @@ const settle = function* (clauses: Clause.T[], result: CDCLResult): Core.G<Resul
 		})
 		.with({ tag: "sat" }, function* (): Core.G<Result> {
 			const state = yield* Core.State.get();
+			const encoding = state.cdcl.trail.reduce((acc, { literal }) => Arithmetic.State.split(state.theories.arithmetic, acc, literal), {
+				...state.encoding,
+				clauses,
+			});
+			if (encoding.clauses.length > clauses.length) {
+				yield* Core.State.modify(s => ({ ...s, encoding }));
+				return yield* loop(encoding.clauses);
+			}
 			return yield* match(state.quantifiers.quantifiers)
 				.with([], () => sat())
 				.otherwise(() => instantiate(clauses));
