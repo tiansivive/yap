@@ -32,18 +32,10 @@ export namespace Substitute {
 
 	const term = (input: IVL.Term, env: ReadonlyMap<string, IVL.Term>): IVL.Term =>
 		match(input)
-			.with(Patterns.Term.Var, ({ name, sort }) => env.get(name) ?? Build.var_(name, sort))
-			.with(Patterns.Term.App, ({ head, args, sort }) =>
-				Build.app(
-					head,
-					args.map(t => term(t, env)),
-					sort,
-				),
-			)
+			.with(Patterns.Term.Var, v => env.get(v.name) ?? v)
+			.with(Patterns.Term.App, t => ({ ...t, head: term(t.head, env), args: t.args.map(arg => term(arg, env)) }))
 			.with(Patterns.Term.Arith, ({ op, args, sort }) => Build.arith(op, term(args[0], env), term(args[1], env), sort))
-			.with(Patterns.Term.Select, ({ array, index, sort }) => Build.select(term(array, env), term(index, env), sort))
-			.with(Patterns.Term.Prop, () => {
-				throw new Error("Formula normalization must eliminate Prop before substitution");
-			})
+			.with(Patterns.Term.Modal, ({ value }) => Build.modal(term(value, env)))
+			.with(Patterns.Term.Prop, ({ value }) => Build.prop(formula(value, env)))
 			.otherwise(t => t);
 }

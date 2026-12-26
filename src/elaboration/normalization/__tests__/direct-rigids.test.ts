@@ -34,7 +34,7 @@ describe("retained rigid scopes", () => {
 		const quoted = runNF(ctx, () => NF.quote(ctx.env.length, value));
 		expect(quoted).toMatchObject({ type: "Block", statements: [{ type: "Let", annotation: NF.Irrelevant }] });
 		const compute = vi.fn(() => V.Lit({ type: "Num", value: 9 }));
-		const resolved = { ...ctx, env: [{ ...ctx.env[0], nf: V.External("$g", 1, compute, []) }] };
+		const resolved = { ...ctx, env: [{ ...ctx.env[0], nf: V.External("$g", NF.Foreign.explicit(1, compute)) }] };
 		expect(evaluate(resolved, quoted)).toMatchObject({ type: "Lit", value: { value: 7 } });
 		expect(compute).toHaveBeenCalledTimes(1);
 	});
@@ -106,7 +106,7 @@ describe("retained rigid scopes", () => {
 		expect(retained).toEqual(calls.map((_, index) => ctx.env.length + index));
 		const quoted = runNF(ctx, () => NF.quote(ctx.env.length, value));
 		const compute = vi.fn(() => V.Lit({ type: "Num", value: 9 }));
-		const resolved = { ...ctx, env: [{ ...ctx.env[0], nf: V.External("$g", 1, compute, []) }] };
+		const resolved = { ...ctx, env: [{ ...ctx.env[0], nf: V.External("$g", NF.Foreign.explicit(1, compute)) }] };
 
 		expect(evaluate(resolved, quoted)).toMatchObject({ type: "Lit", value: { type: "Num", value: 18 } });
 		expect(compute.mock.calls).toEqual(calls.map(value => [expect.objectContaining({ type: "Lit", value: { type: "Num", value } })]));
@@ -118,7 +118,7 @@ describe("retained rigid scopes", () => {
 		const quoted = runNF(ctx, () => NF.quote(1, value));
 		expect(quoted).toMatchObject({ type: "Abs", body: { type: "Block", statements: [{ type: "Let", variable: "$r2" }] } });
 		const compute = vi.fn(() => V.Lit({ type: "Num", value: 9 }));
-		const resolved = { ...ctx, env: [{ ...ctx.env[0], nf: V.External("$g", 1, compute, []) }] };
+		const resolved = { ...ctx, env: [{ ...ctx.env[0], nf: V.External("$g", NF.Foreign.explicit(1, compute)) }] };
 		expect(evaluate(resolved, D.app(quoted, D.num(0)))).toMatchObject({ type: "Lit", value: { type: "Num", value: 18 } });
 		expect(compute).toHaveBeenCalledTimes(1);
 	});

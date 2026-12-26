@@ -11,7 +11,6 @@ import * as NF from "@yap/elaboration/normalization";
 
 import * as E from "fp-ts/lib/Either";
 import { match } from "ts-pattern";
-import { set } from "@yap/utils";
 import { defaultContext } from "@yap/shared/lib/constants";
 
 /**
@@ -52,13 +51,7 @@ const Elaborate = {
 	foreign: (stmt: Extract<Src.Statement, { type: "foreign" }>, ctx: EB.Context, boundary: EB.Mod.Boundary): E.Either<string, [EB.Context, EB.Mod.Boundary]> => {
 		const [, result, next] = EB.Mod.foreign(stmt, ctx, boundary);
 
-		return E.map(([, c1, decl]: [EB.AST, EB.Context, { arity: number }]): [EB.Context, EB.Mod.Boundary] => {
-			const compute = (...args: NF.Value[]): NF.Value => {
-				const ext = NF.Constructors.External(stmt.variable, decl.arity, compute, args);
-				return NF.Constructors.Neutral("Sealed", ext);
-			};
-			return [set(c1, ["ffi", stmt.variable] as const, { arity: decl.arity, compute }), next];
-		})(flatten(result));
+		return E.Functor.map(flatten(result), ([, ctx]) => [ctx, next]);
 	},
 
 	using: (stmt: Extract<Src.Statement, { type: "using" }>, ctx: EB.Context, boundary: EB.Mod.Boundary): E.Either<string, [EB.Context, EB.Mod.Boundary]> => {

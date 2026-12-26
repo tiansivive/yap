@@ -4,7 +4,7 @@ import * as Metas from "@yap/elaboration/shared/metas";
 import * as NF from "./syntax/term";
 import * as R from "@yap/shared/rows";
 import { display } from "./syntax/pretty";
-import { Do, group, result, scope, type Evaluation, type Machine } from "./effects";
+import { Do, result, scope, traverse, type Evaluation, type Machine } from "./effects";
 import { schedule } from "./evaluation.v2";
 import * as NbE from "./nbe";
 import * as Stack from "./machine/actions";
@@ -84,14 +84,12 @@ export function* quote(lvl: number, val: NF.Value, unfold: NF.Unfolding = "none"
 			NbE.Env.local(
 				_ => body.ctx,
 				Do.let("statements", () =>
-					group(
-						[...assumptions].map(
-							([variable, assumption], index) =>
-								() =>
-									Do.let("value", () => quote(lvl + index + 1, assumption, unfold)).in(({ value }) =>
-										result(EB.Constructors.Stmt.Let(`$r${variable.lvl}`, value, NF.Irrelevant)),
-									),
-						),
+					traverse(
+						[...assumptions],
+						([variable, assumption], index) =>
+							Do.let("value", () => quote(lvl + index + 1, assumption, unfold)).in(({ value }) =>
+								result(EB.Constructors.Stmt.Let(`$r${variable.lvl}`, value, NF.Irrelevant)),
+							),
 						result,
 					),
 				)
@@ -190,14 +188,16 @@ export function* quote(lvl: number, val: NF.Value, unfold: NF.Unfolding = "none"
 				});
 		})
 		.with({ type: "Row" }, ({ row }) => Do.let("quoted", () => quoteRow(lvl, row, unfold)).in(({ quoted }) => result(EB.Constructors.Row(quoted))))
-		.with({ type: "External" }, function* ({ name, args }) {
-			return yield* group(
-				args.map(arg => () => quote(lvl, arg, unfold)),
-				function* (quoted) {
-					return yield* result(quoted.reduce<EB.Term>((acc, arg) => EB.Constructors.App("Explicit", acc, arg), EB.Constructors.Var({ type: "Foreign", name })));
-				},
-			);
-		})
+		.with({ type: "External" }, ({ name, args, binders }) =>
+			traverse(
+				args,
+				value => quote(lvl, value, unfold),
+				quoted =>
+					result(
+						quoted.reduce<EB.Term>((acc, arg, i) => EB.Constructors.App(NF.elimination(binders[i]), acc, arg), EB.Constructors.Var({ type: "Foreign", name })),
+					),
+			),
+		)
 		.with({ type: "Modal" }, ({ value, modalities }) =>
 			Do.let("quoted", () => quote(lvl, value, unfold))
 				.let("liquid", () => quote(lvl, modalities.liquid, unfold))
@@ -218,13 +218,10 @@ const quoteRow = function* (lvl: number, row: NF.Row, unfold: NF.Unfolding): Eva
 		.with({ type: "NuLabel" }, (b): EB.Variable => ({ type: "NuLabel", name: b.name, index: local.length - b.lvl - 1, annotation: b.annotation }))
 		.otherwise(b => b);
 
-	return yield* group(
-		row.entries.map(
-			({ value }) =>
-				() =>
-					quote(lvl, value, unfold),
-		),
-		(quoted: EB.Term[]) =>
+	return yield* traverse(
+		row.entries,
+		({ value }) => quote(lvl, value, unfold),
+		quoted =>
 			result(
 				R.Constructors.Row<EB.Term, EB.Variable>(
 					row.entries.map(({ label }, i) => ({ label, value: quoted[i] })),

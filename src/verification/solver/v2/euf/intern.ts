@@ -34,14 +34,15 @@ export const Intern = {
 	term: (state: Intern.State, term: IVL.Term): Intern.Result =>
 		match(term)
 			.with(Patterns.Term.App, ({ head, args, sort }) => {
-				const result = args.reduce<Intern.Many>(
+				// The callee is the first child so ordinary congruence sees equal functions too.
+				const result = [head, ...args].reduce<Intern.Many>(
 					(acc, arg) => {
 						const next = Intern.term(acc.state, arg);
 						return { ids: [...acc.ids, next.id], state: next.state };
 					},
 					{ ids: [], state },
 				);
-				return Intern.raw(result.state, head, result.ids, sort);
+				return Intern.raw(result.state, "apply", result.ids, sort);
 			})
 			.with(Patterns.Term.Var, ({ name, sort }) => Intern.raw(state, name, [], sort))
 			.with(Patterns.Term.Const, ({ name, sort }) => Intern.raw(state, name, [], sort))
@@ -53,13 +54,8 @@ export const Intern = {
 				const right = Intern.term(left.state, args[1]);
 				return Intern.raw(right.state, op, [left.id, right.id], sort);
 			})
-			.with(Patterns.Term.Select, ({ array, index, sort }) => {
-				const source = Intern.term(state, array);
-				const selected = Intern.term(source.state, index);
-				return Intern.raw(selected.state, "select", [source.id, selected.id], sort);
-			})
 			.with(Patterns.Term.Row, ({ sort }) => Intern.raw(state, "row", [], sort))
-			.with(Patterns.Term.Prop, Patterns.Term.Hole, term => {
+			.with(Patterns.Term.Modal, Patterns.Term.Prop, Patterns.Term.Hole, term => {
 				throw new Error(`Formula normalization must eliminate ${term.tag} before term interning`);
 			})
 			.exhaustive(),

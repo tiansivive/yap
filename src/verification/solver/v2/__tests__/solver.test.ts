@@ -116,6 +116,15 @@ describe("v2 solver API", () => {
 		expect(Solver.check(DSL.and(DSL.eq(DSL.x, DSL.y), DSL.neq(f_x, f_y))).tag).toBe("unsat");
 	});
 
+	it("uses callee equality to prove application equality", () => {
+		const sort = Build.fn([Build.Int], Build.Int);
+		const f = Build.var_("f", sort);
+		const g = Build.var_("g", sort);
+		const different = DSL.neq(Build.app(f, [DSL.x], Build.Int), Build.app(g, [DSL.x], Build.Int));
+		expect(Solver.check(different).tag).toBe("sat");
+		expect(Solver.check(DSL.and(DSL.eq(f, g), different)).tag).toBe("unsat");
+	});
+
 	it("collects quantifier round trace events", () => {
 		const check = Solver.run(
 			DSL.and(DSL.eq(fa, DSL.int(1), "f_a_is_1"), DSL.forall([{ name: "x", sort: Build.Int }], DSL.neq(fx, DSL.int(1)), "forall_f_neq_1", [{ terms: [fx] }])),

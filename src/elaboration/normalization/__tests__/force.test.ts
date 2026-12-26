@@ -158,7 +158,10 @@ describe("Normalization: force() and apply()", () => {
 		const second = NF.Constructors.Lit(Lit.Num(2));
 		const partial = runNF(ctx, () => NF.reduce(flex, first, "Explicit"));
 		const application = runNF(ctx, () => NF.reduce(partial, second, "Explicit"));
-		const chooseFirst = NF.Constructors.External("chooseFirst", 2, value => value, []);
+		const chooseFirst = NF.Constructors.External(
+			"chooseFirst",
+			NF.Foreign.explicit(2, value => value),
+		);
 		const registry = Metas.solve(Metas.register(Metas.empty, { kind: "Elaboration", meta, annotation: NF.Type }), meta.val, chooseFirst);
 
 		expect(runNF(ctx, () => NF.force(application), registry)).toBe(first);
@@ -168,11 +171,11 @@ describe("Normalization: force() and apply()", () => {
 		const ctx = mkCtx();
 		const sealed = NF.Constructors.Neutral("Sealed", NF.Constructors.Lit(Lit.Num(7)));
 		const result = NF.Constructors.Lit(Lit.Num(9));
-		const external = NF.Constructors.External("acceptSealed", 1, () => result, []);
-		const stale = NF.Constructors.Neutral(
-			"Blocked",
-			NF.Constructors.External("acceptSealed", 1, () => result, [sealed]),
+		const external = NF.Constructors.External(
+			"acceptSealed",
+			NF.Foreign.explicit(1, () => result),
 		);
+		const stale = NF.Constructors.Neutral("Blocked", NF.Constructors.External("acceptSealed", external, [sealed]));
 
 		expect(runNF(ctx, () => NF.reduce(external, sealed, "Explicit"))).toBe(result);
 		expect(runNF(ctx, () => NF.force(stale))).toBe(result);
@@ -181,7 +184,10 @@ describe("Normalization: force() and apply()", () => {
 	it("keeps saturated externals blocked on symbolic operands", () => {
 		const ctx = mkCtx();
 		const symbolic = NF.Constructors.Flex({ type: "Meta", val: 6, lvl: 0 });
-		const external = NF.Constructors.External("needsConcrete", 1, () => NF.Type, []);
+		const external = NF.Constructors.External(
+			"needsConcrete",
+			NF.Foreign.explicit(1, () => NF.Type),
+		);
 		const application = runNF(ctx, () => NF.reduce(external, symbolic, "Explicit"));
 
 		expect(application).toMatchObject({
@@ -204,7 +210,10 @@ describe("Normalization: force() and apply()", () => {
 	it("does not dispatch the protected head of a sealed boundary", () => {
 		const ctx = mkCtx();
 		const result = NF.Constructors.Lit(Lit.Num(42));
-		const head = NF.Constructors.External("protected", 1, () => result, []);
+		const head = NF.Constructors.External(
+			"protected",
+			NF.Foreign.explicit(1, () => result),
+		);
 		const sealed = NF.Constructors.Neutral("Sealed", NF.Constructors.App(head, NF.Constructors.Lit(Lit.Num(1)), "Explicit"));
 
 		expect(runNF(ctx, () => NF.force(sealed))).toBe(sealed);

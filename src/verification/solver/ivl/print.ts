@@ -1,6 +1,7 @@
 import { match } from "ts-pattern";
 import * as PP from "@yap/shared/pretty";
 import type { IVL } from "./types";
+import { Build } from "./build";
 import { Patterns } from "./patterns";
 
 export namespace Print {
@@ -25,16 +26,19 @@ export namespace Print {
 
 	export const term = (t: IVL.Term): string =>
 		match(t)
-			.with(Patterns.Term.Hole, ({ kappa, spine }) => `κ${kappa}(${spine.map(term).join(", ")})`)
+			.with(Patterns.Term.Hole, ({ kappa, arg }) => `κ${kappa}(${term(arg)})`)
 			.with({ tag: "Var" }, ({ name }) => name)
 			.with({ tag: "Const" }, ({ name }) => name)
 			.with({ tag: "Num" }, ({ value }) => value)
 			.with({ tag: "Bool" }, ({ value }) => (value ? "true" : "false"))
 			.with({ tag: "Str" }, ({ value }) => `"${value}"`)
 			.with({ tag: "Arith" }, ({ op, args: [l, r] }) => `(${op} ${term(l)} ${term(r)})`)
-			.with({ tag: "App" }, ({ head, args }) => (args.length === 0 ? head : `(${head} ${args.map(term).join(" ")})`))
-			.with({ tag: "Select" }, ({ array, index }) => `(select ${term(array)} ${term(index)})`)
+			.with({ tag: "App" }, app => {
+				const args = Build.logical(app);
+				return args.length === 0 ? term(app.head) : `(${term(app.head)} ${args.map(term).join(" ")})`;
+			})
 			.with({ tag: "Row" }, ({ row }) => rowTerm(row))
+			.with(Patterns.Term.Modal, ({ value }) => `(modal ${term(value)})`)
 			.with(Patterns.Term.Prop, ({ value }) => formula(value))
 			.exhaustive();
 

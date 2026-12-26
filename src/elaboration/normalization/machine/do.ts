@@ -18,12 +18,19 @@ export const notation = <S, C, R extends Eff.AnyAction, D = unknown>(scope: () =
 		return yield* cont(yield* scope(), 0, work);
 	};
 
+	// Pushing siblings in reverse lets each item's nested work finish before the next sibling runs.
 	const group = function* <A, T>(works: readonly Work<A>[], k: (results: A[]) => Program<Machine<T>>): Program<Machine<T>> {
 		const result = yield* cont(yield* scope(), works.length, k);
 		yield* Eff.traverse(works.toReversed(), step);
 
 		return result;
 	};
+
+	const traverse = <A, B, T>(items: readonly A[], f: (item: A, index: number) => Program<Machine<B>>, k: (results: B[]) => Program<Machine<T>>) =>
+		group(
+			items.map((item, i) => () => f(item, i)),
+			k,
+		);
 
 	const from = <B extends Bindings>(
 		steps: readonly { name: string; work: Work<unknown> }[],
@@ -43,7 +50,7 @@ export const notation = <S, C, R extends Eff.AnyAction, D = unknown>(scope: () =
 		return chain;
 	};
 
-	return { result: fill, step, group, Do: from<Record<never, never>>([]) };
+	return { result: fill, step, group, traverse, Do: from<Record<never, never>>([]) };
 };
 
 export type Chain<R extends Eff.AnyAction, B extends Bindings> = {

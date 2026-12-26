@@ -36,25 +36,25 @@ export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): I
 			match(term)
 				.with(Patterns.Term.Hole, hole => {
 					const definition = assignment?.get(hole.kappa);
-					if (!definition || definition.params.length !== hole.spine.length) {
+					if (!definition) {
 						return reject(hole);
 					}
-					const env = new Map(definition.params.map((param, i) => [param.name, hole.spine[i]]));
+					const env = new Map([[definition.param.name, hole.arg]]);
 					return Lift.term(Build.prop(Substitute.formula(definition.body, env)), body, origin);
 				})
+				.with(Patterns.Term.Modal, ({ value }) => Lift.term(value, body, origin))
 				.with(Patterns.Term.Prop, ({ value }) => {
 					const condition = visit(value);
 					return Build.orWithOrigin([Build.and(condition, body(Build.bool(true))), Build.and(Build.not(condition), body(Build.bool(false)))], origin);
 				})
-				.with(Patterns.Term.App, ({ head, args, sort }) => Lift.args(args, terms => body(Build.app(head, terms, sort)), origin))
+				.with(Patterns.Term.App, app => Lift.args([app.head, ...Build.logical(app)], ([head, ...args]) => body(Build.app(head, args, app.sort)), origin))
 				.with(Patterns.Term.Arith, ({ op, args, sort }) => Lift.args(args, ([left, right]) => body(Build.arith(op, left, right, sort)), origin))
-				.with(Patterns.Term.Select, ({ array, index, sort }) => Lift.args([array, index], ([a, i]) => body(Build.select(a, i, sort)), origin))
 				.with(Patterns.Term.Row, ({ row, sort }) => Lift.row(row, fields => body(Build.row(fields, sort)), origin))
 				.with(Patterns.Term.Var, Patterns.Term.Const, Patterns.Term.Num, Patterns.Term.Bool, Patterns.Term.Str, body)
 				.exhaustive(),
 
 		args: (terms: IVL.Term[], body: (terms: IVL.Term[]) => IVL.Formula, origin?: string): IVL.Formula =>
-			match(terms.findIndex(Prop.contains))
+			match(terms.findIndex(Pending.term))
 				.with(-1, () => body(terms))
 				.otherwise(index =>
 					Lift.term(terms[index], value => Lift.args(terms.slice(index + 1), tail => body([...terms.slice(0, index), value, ...tail]), origin), origin),
@@ -74,25 +74,25 @@ export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): I
 			.with(undefined, () => undefined)
 			.with([], () => [])
 			.otherwise(hints =>
-				match(hints.filter(({ terms }) => !terms.some(Prop.contains)))
+				match(hints.filter(({ terms }) => !terms.some(Pending.term)))
 					.with([], () => undefined)
 					.otherwise(safe => safe),
 			);
 
-	const Prop = {
-		contains: (term: IVL.Term): boolean =>
+	const Pending = {
+		term: (term: IVL.Term): boolean =>
 			match(term)
-				.with(Patterns.Term.Hole, hole => assignment?.get(hole.kappa)?.params.length === hole.spine.length || reject(hole))
-				.with(Patterns.Term.Prop, () => true)
-				.with(Patterns.Term.App, Patterns.Term.Arith, ({ args }) => args.some(Prop.contains))
-				.with(Patterns.Term.Select, ({ array, index }) => Prop.contains(array) || Prop.contains(index))
-				.with(Patterns.Term.Row, ({ row }) => Prop.row(row))
+				.with(Patterns.Term.Hole, hole => assignment?.has(hole.kappa) || reject(hole))
+				.with(Patterns.Term.Modal, Patterns.Term.Prop, () => true)
+				.with(Patterns.Term.App, app => !!app.erased?.length || Pending.term(app.head) || app.args.some(Pending.term))
+				.with(Patterns.Term.Arith, ({ args }) => args.some(Pending.term))
+				.with(Patterns.Term.Row, ({ row }) => Pending.row(row))
 				.with(Patterns.Term.Var, Patterns.Term.Const, Patterns.Term.Num, Patterns.Term.Bool, Patterns.Term.Str, () => false)
 				.exhaustive(),
 
 		row: (row: IVL.RowTerm): boolean =>
 			match(row)
-				.with(Patterns.Row.Extend, ({ value, rest }) => Prop.contains(value) || Prop.row(rest))
+				.with(Patterns.Row.Extend, ({ value, rest }) => Pending.term(value) || Pending.row(rest))
 				.with(Patterns.Row.Empty, Patterns.Row.Var, () => false)
 				.exhaustive(),
 	};

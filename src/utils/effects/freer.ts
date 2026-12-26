@@ -80,6 +80,15 @@ export function* traverse<Row extends AnyAction, A, B>(items: readonly A[], f: (
 	return collected;
 }
 
+export function* foldM<Row extends AnyAction, A, B>(items: readonly A[], initial: B, step: (acc: B, item: A) => Eff<Row, B>): Eff<Row, B> {
+	// Iteration keeps long folds off the generator delegation stack.
+	let acc = initial;
+	for (const item of items) {
+		acc = yield* step(acc, item);
+	}
+	return acc;
+}
+
 const build = (tag: string, payload: unknown) => {
 	const self = {
 		tag,

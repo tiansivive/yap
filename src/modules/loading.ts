@@ -12,7 +12,6 @@ import * as Metas from "@yap/elaboration/shared/metas";
 import { Either } from "fp-ts/lib/Either";
 import * as R from "fp-ts/lib/Record";
 import * as E from "fp-ts/lib/Either";
-import * as F from "fp-ts/lib/function";
 
 import fs from "fs";
 import { resolve } from "path";
@@ -22,7 +21,6 @@ import * as A from "fp-ts/lib/Array";
 
 import * as P from "@yap/elaboration/shared/provenance";
 
-import { set, setProp, update } from "@yap/utils";
 type LoadOpts = { outDir: string; baseUrl: string };
 const LoadDefaults: LoadOpts = { outDir: "./bin/", baseUrl: "./yap/" };
 import { defaultContext } from "@yap/shared/lib/constants";
@@ -30,7 +28,7 @@ import { defaultContext } from "@yap/shared/lib/constants";
 type ModuleName = string;
 export const globalModules: Record<ModuleName, Interface> = {};
 
-export type Declaration = { arity: number; source: "ffi" };
+export type Declaration = { binders: EB.NF.Telescope; source: "ffi" };
 
 export type Interface = {
 	imports: Record<string, Separated>;
@@ -63,31 +61,29 @@ export const mkInterface = (moduleName: ModuleName, visited: string[] = [], opts
 	}
 	const mod: Src.Module = data.results[0];
 
-	type Separated = [Array<[string, V2.Err]>, Array<[string, EB.AST]>];
-	const importsPerFile = mod.imports.reduce(
-		(record, stmt) => {
-			const imports = F.pipe(
-				resolveImports(stmt, mkInterface(stmt.filepath, [moduleName, ...visited])),
-				A.reduce([[], []], (result: Separated, [k, either]) => {
-					return F.pipe(
-						either,
-						E.fold(
-							(e): typeof result => [result[0].concat([[k, e]]), result[1]],
-							(v): typeof result => [result[0], result[1].concat([[k, v]])],
-						),
-					);
-				}),
-			);
-
-			return set(record, stmt.filepath.replace(".yap", ""), imports);
-		},
-		{} as Record<string, Separated>,
-	);
-
-	const allImports = Object.values(importsPerFile).flatMap(([errs, defs]) => defs);
-	const localModuleCtx: EB.Context = update(defaultContext, "imports", imports => ({ ...imports, ...R.fromEntries(allImports) }));
-
-	const iface: Interface = F.pipe(EB.Mod.elaborate(mod, localModuleCtx), setProp("imports", importsPerFile));
+	const files = mod.imports.map(stmt => {
+		const iface = mkInterface(stmt.filepath, [moduleName, ...visited], opts);
+		const { left, right } = A.separate<[string, V2.Err], [string, EB.AST]>(
+			resolveImports(stmt, iface).map(([name, entry]) =>
+				E.Bifunctor.bimap(
+					entry,
+					error => [name, error],
+					ast => [name, ast],
+				),
+			),
+		);
+		const foreigns = new Set(right.flatMap(([, [term]]) => (term.type === "Var" && term.variable.type === "Foreign" ? [term.variable.name] : [])));
+		const declarations = Object.entries(iface.declarations).filter(([name]) => foreigns.has(name));
+		return { name: stmt.filepath.replace(".yap", ""), imports: [left, right] satisfies Separated, declarations };
+	});
+	const imports = Object.fromEntries(files.map(file => [file.name, file.imports]));
+	const declarations = Object.fromEntries(files.flatMap(file => file.declarations));
+	const local = EB.Mod.elaborate(mod, {
+		...defaultContext,
+		imports: { ...defaultContext.imports, ...R.fromEntries(files.flatMap(file => file.imports[1])) },
+		ffi: { ...defaultContext.ffi, ...declarations },
+	});
+	const iface: Interface = { ...local, imports, declarations: { ...declarations, ...local.declarations } };
 	iface.errors.forEach(err => {
 		V2.display(err);
 		console.error(Eff.run(() => P.display(err.provenance || [], { cap: 100 }), [M.reader.handlers(err.ctx), Metas.registry.handlers({})])[0]);

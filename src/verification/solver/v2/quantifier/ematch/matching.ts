@@ -56,7 +56,7 @@ const term = (pattern: IVL.Term, target: Enode.Id, ctx: Context, current: Substi
 		.with(Patterns.Term.Var, ({ name }) => variable(name, target, ctx, current))
 		.with(Patterns.Term.App, ({ head, args }) =>
 			match(ctx.arena.nodes.get(target))
-				.with({ head, args: P.when(ids => ids.length === args.length) }, node => args.reduce(step(ctx, node), copy(current)))
+				.with({ head: "apply", args: P.when(ids => ids.length === args.length + 1) }, node => [head, ...args].reduce(step(ctx, node), copy(current)))
 				.otherwise(() => undefined),
 		)
 		.with(Patterns.Term.Const, ({ name }) =>

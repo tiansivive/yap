@@ -7,12 +7,11 @@ import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
 import { getMonoid, partitionMap } from "fp-ts/Array";
 import * as E from "fp-ts/Either";
-import { identity, pipe } from "fp-ts/function";
 import * as Horn from "../horn";
 import { Patterns } from "../solver/ivl/patterns";
 import type { IVL } from "../solver/ivl/types";
 import type { Obligation } from "./types";
-import { isMatching, match, P } from "ts-pattern";
+import { match, P } from "ts-pattern";
 
 /*
  * The verification row. Metacontext state solutions, reader
@@ -173,34 +172,37 @@ export const state = Eff.reader<NF.Value, "VC.State">("VC.State");
 export const definitions = Eff.reader<ReadonlyMap<number, NF.Value>, "VC.Definitions">("VC.Definitions");
 
 export const hypotheses = Eff.reader<Horn.Scope, "VC.Hypotheses">("VC.Hypotheses");
-const constraints = Eff.writer(getMonoid<Horn.Constraint>());
+export const constraints = Eff.writer(getMonoid<Horn.Constraint>());
 
 export type Hypothesis = { binder: IVL.Binder; premise?: IVL.Formula };
 
-const Assumed = { ...Horn.Positive, args: [{ ...Patterns.Term.Hole, spine: P.array(Patterns.Term.Var) }, Horn.Positive.args[1]] } as const;
+const Assumed = { ...Horn.Positive, args: [{ ...Patterns.Term.Hole, arg: Patterns.Term.Var }, Horn.Positive.args[1]] } as const;
 
-const classify = (premise: IVL.Formula): E.Either<IVL.Formula, Horn.Assumption> =>
-	pipe(
-		premise,
-		E.fromPredicate((p: IVL.Formula): p is P.narrow<IVL.Formula, typeof Assumed> => isMatching(Assumed, p), identity),
-		E.map(({ args: [{ kappa, spine }] }) => ({ kappa, params: spine.map(({ name, sort }) => ({ name, sort })) })),
-	);
+const classify = (guard: Horn.Guard): E.Either<Horn.Guard, Horn.Assumption> =>
+	match(guard.formula)
+		.with(Assumed, ({ args: [{ kappa, arg }] }) => {
+			const { tag: _, ...param } = arg;
+			return E.right({ kappa, param });
+		})
+		.otherwise(() => E.left(guard));
 
 export const VC = {
 	extend:
 		(...entries: Hypothesis[]) =>
 		(scope: Horn.Scope): Horn.Scope => {
-			const premises = entries.flatMap(({ premise }) => (premise ? conjuncts(premise) : []));
-			const { left: guards, right: assumptions } = partitionMap(classify)(premises);
+			const premises = entries.flatMap(({ binder, premise }) => (premise ? conjuncts(premise) : []).map(formula => ({ formula, declaredAt: binder.level })));
+			const { left: guards, right: assumptions } = partitionMap(classify)(premises.filter(p => p.formula.tag !== "True"));
 			return {
 				binders: [...scope.binders, ...entries.map(entry => entry.binder)],
 				assumptions: [...scope.assumptions, ...assumptions],
-				guards: [...scope.guards, ...guards.filter(p => !isMatching(Patterns.Formula.True, p))],
+				guards: [...scope.guards, ...guards],
 			};
 		},
 	require: function* (goal: IVL.Formula): Verification<IVL.Formula> {
 		const scope = yield* hypotheses.ask();
-		yield* constraints.tell(conjuncts(goal).map(part => ({ ...scope, goal: part })));
+		const registry = yield* Metas.registry.get();
+		const assumptions = scope.assumptions.map(a => ({ ...a, level: Metas.lookup(registry, a.kappa)?.meta.lvl }));
+		yield* constraints.tell(conjuncts(goal).map(part => ({ ...scope, assumptions, goal: part })));
 		return goal;
 	},
 };
@@ -215,8 +217,8 @@ const heads = { empty: "$empty", insert: "$insert" } as const;
 export const State = {
 	heads,
 	Patterns: {
-		empty: { ...NF.Patterns.External, name: heads.empty, arity: 0, args: [] },
-		insert: { ...NF.Patterns.External, name: heads.insert, arity: 3, args: [P._, P._, P._] },
+		empty: { ...NF.Patterns.External, name: heads.empty, args: [] },
+		insert: { ...NF.Patterns.External, name: heads.insert, args: [P._, P._, P._] },
 	} as const,
 	insert: function* (current: NF.Value, identity: NF.Value, annotation: NF.Value) {
 		const head = yield* NF.evaluate(EB.DSL.foreign(heads.insert));
@@ -258,10 +260,6 @@ export const fail = function* (cause: import("@yap/elaboration/shared/errors").C
 export type VerificationOptions = { logging?: boolean; state?: NF.Value };
 
 export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () => Verification<A>, options: VerificationOptions = {}) => {
-	const foreign = (name: string, arity: number) => {
-		const compute = (...args: NF.Value[]): NF.Value => NF.Constructors.Neutral("Sealed", NF.Constructors.External(name, arity, compute, args));
-		return { arity, compute };
-	};
 	const insert = NF.Constructors.Pi(
 		"E",
 		"Explicit",
@@ -277,8 +275,8 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		},
 		ffi: {
 			...ctx.ffi,
-			[State.heads.empty]: foreign(State.heads.empty, 0),
-			[State.heads.insert]: foreign(State.heads.insert, 3),
+			[State.heads.empty]: NF.Foreign.explicit(0),
+			[State.heads.insert]: NF.Foreign.explicit(3),
 		},
 	};
 	const initialized = function* () {
@@ -295,7 +293,7 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		hypotheses.handlers({ binders: [], assumptions: [], guards: [] }),
 		supply.handlers(),
 		names.handlers(new Map()),
-		state.handlers(options.state ?? context.ffi[State.heads.empty].compute()),
+		state.handlers(options.state ?? NF.Constructors.Neutral("Sealed", NF.Constructors.External(State.heads.empty, context.ffi[State.heads.empty]))),
 		definitions.handlers(new Map()),
 		M.supply.handlers({ meta: Object.values(registry).reduce((max, entry) => Math.max(max, entry.meta.val), 0) }),
 	]);

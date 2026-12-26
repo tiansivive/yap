@@ -47,4 +47,4 @@ export const scope = function* (): Eff.Eff<Ambient, Scope> {
 	return { env: yield* Env.ask(), mode: yield* Mode.ask(), residualScope: yield* ResidualScope.ask() };
 };
 
-export const { result, step, group, Do } = notation<Scope, EB.Term, Ambient, Handling>(scope);
+export const { result, step, group, traverse, Do } = notation<Scope, EB.Term, Ambient, Handling>(scope);

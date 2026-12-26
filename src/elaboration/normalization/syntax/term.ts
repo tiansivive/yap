@@ -26,7 +26,7 @@ type Constructor =
 	| { type: "Bubble"; meta: number; ann: Value; values: Value[]; identity: Value; payload: Value }
 	| { type: "Reset"; value: Value; handling: Handling }
 	| { type: "Modal"; value: Value; modalities: Modalities }
-	| { type: "External"; name: string; arity: number; compute: (...args: Value[]) => Value; args: Value[] }
+	| ({ type: "External"; name: string; args: Value[] } & Foreign)
 	/**
 	 * A value kept together with the reference it came from. `folded` is the reference as
 	 * written — a top-level definition name, or an application tree rooted at one — and
@@ -87,6 +87,24 @@ export type Closure =
 	| { type: "Closure"; ctx: EB.Context; term: EB.Term }
 	| { type: "PrimOp"; ctx: EB.Context; term: EB.Term; arity: number; compute: (...args: Value[]) => Value }
 	| { type: "Continuation"; ctx: EB.Context; term: EB.Term; captured: EB.NF.Captured };
+
+export type Parameter = Pick<Extract<Binder, { type: "Pi" }>, "type" | "icit"> | Pick<Extract<Binder, { type: "Psi" | "Phi" }>, "type">;
+export type Telescope = readonly Parameter[];
+
+export const Telescope = {
+	/** Both implicit and explicit Π binders contribute to arity. Saturation accounts for the whole telescope. */
+	arity: (t: Telescope) => t.filter(binder => binder.type === "Pi").length,
+};
+
+export const elimination = (p: Parameter): Elimination => (p.type === "Pi" ? p.icit : p.type);
+
+export type Foreign = { binders: Telescope; compute?: (...args: Value[]) => Value };
+export const Foreign = {
+	explicit: (arity: number, compute?: Foreign["compute"]): Foreign => ({
+		binders: Array.from({ length: arity }, (): Parameter => ({ type: "Pi", icit: "Explicit" })),
+		compute,
+	}),
+};
 
 export type Modalities = Modal.Annotations<Value>;
 
@@ -215,8 +233,14 @@ export const Constructors = {
 			value,
 			modalities,
 		}),
-	External: (name: string, arity: number, compute: (...args: Value[]) => Value, args: Value[]): Value => mk({ type: "External", name, arity, compute, args }),
+	External: (name: string, { binders, compute }: Foreign, args: Value[] = []) => mk({ type: "External" as const, name, binders, compute, args }),
 	Glued: (folded: Value, unfolded: Value): Value => mk({ type: "Glued", folded, unfolded }),
+};
+
+export type External = Extract<Value, { type: "External" }>;
+export const External = {
+	operands: ({ args, binders }: External) => args.filter((_, i) => binders[i].type === "Pi"),
+	saturated: ({ args, binders }: External, supplied = 0) => args.length + supplied >= binders.length,
 };
 
 export const Type: Value = mk({

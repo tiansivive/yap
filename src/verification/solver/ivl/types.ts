@@ -1,3 +1,5 @@
+import type { Elimination } from "@yap/shared/implicitness";
+
 export namespace IVL {
 	export type Sort =
 		| { tag: "Bool" }
@@ -12,20 +14,24 @@ export namespace IVL {
 	export type RowTerm = { tag: "Empty" } | { tag: "Extend"; label: string; value: Term; rest: RowTerm } | { tag: "Var"; name: string };
 
 	export type Kappa = number;
-	export type Hole = { tag: "Hole"; kappa: Kappa; spine: Term[] };
+	export type Hole = { tag: "Hole"; kappa: Kappa; arg: Term };
+
+	// Horn keeps the complete application. Solver preparation projects its logical arguments.
+	export type App = { tag: "App"; head: Term; args: Term[]; sort: Sort; erased?: number[]; icit?: Elimination };
 
 	export type Term =
 		| Hole
-		| { tag: "Var"; name: string; sort: Sort }
+		| ({ tag: "Var" } & Binder)
 		| { tag: "Const"; name: string; sort: Sort }
 		| { tag: "Num"; value: string; sort: NumSort }
 		| { tag: "Bool"; value: boolean }
 		| { tag: "Str"; value: string }
 		| { tag: "Arith"; op: ArithOp; args: [Term, Term]; sort: NumSort }
-		| { tag: "App"; head: string; args: Term[]; sort: Sort }
-		| { tag: "Select"; array: Term; index: Term; sort: Sort }
+		| App
 		| { tag: "Row"; row: RowTerm; sort: Sort }
-		| { tag: "Prop"; value: Formula };
+		| { tag: "Prop"; value: Formula }
+		// The solver uses the carrier. Readback also needs the refinement binder and quantity.
+		| { tag: "Modal"; value: Term };
 
 	export type Formula =
 		| { tag: "True"; origin?: string }
@@ -38,7 +44,7 @@ export namespace IVL {
 		| { tag: "Forall"; binders: Binder[]; body: Formula; triggers?: Trigger[]; origin?: string }
 		| { tag: "Exists"; binders: Binder[]; body: Formula; origin?: string };
 
-	export type Binder = { name: string; sort: Sort };
+	export type Binder = { name: string; sort: Sort; level?: number };
 	export type Trigger = { terms: Term[] };
 	export type AtomOp = "=" | "!=" | "<" | "<=" | ">" | ">=";
 	export type ArithOp = "+" | "-" | "*" | "/";

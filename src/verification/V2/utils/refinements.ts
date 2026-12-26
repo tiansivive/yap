@@ -69,7 +69,12 @@ export const selfify = function* (tm: EB.Term, ty: NF.Value): Verification<NF.Va
 
 	return yield* match(yield* NF.view(ty))
 		.with(NF.View.Sealed(NF.Patterns.Modal), function* ({ value: modal }) {
-			const liquid = NF.Constructors.Lambda("v", "Explicit", NF.Constructors.Closure(ctx, EB.DSL.and(yield* body(modal.modalities.liquid), self)), modal.value);
+			const liquid = NF.Constructors.Lambda(
+				"v",
+				"Explicit",
+				NF.Constructors.Closure(ctx, EB.DSL.and(yield* body(modal.modalities.liquid, modal.value), self)),
+				modal.value,
+			);
 			return NF.Constructors.Modal(modal.value, { quantity: modal.modalities.quantity, liquid });
 		})
 		.otherwise(function* () {
@@ -96,7 +101,7 @@ export const meet = function* (scrutineeTy: NF.Value, patternTy: NF.Value): Veri
 			const conjoined = NF.Constructors.Lambda(
 				"v",
 				"Explicit",
-				NF.Constructors.Closure(ctx, EB.DSL.and(yield* body(sm.modalities.liquid), yield* body(pm.modalities.liquid))),
+				NF.Constructors.Closure(ctx, EB.DSL.and(yield* body(sm.modalities.liquid, sm.value), yield* body(pm.modalities.liquid, pm.value))),
 				sm.value,
 			);
 
@@ -182,7 +187,8 @@ export const isFirstOrder = function* (ty: NF.Value): Verification<boolean> {
 		});
 };
 
-const body = function* (liquid: NF.Value): Verification<EB.Term> {
+const body = function* (liquid: NF.Value, domain: NF.Value): Verification<EB.Term> {
 	const lvl = (yield* reader.ask()).env.length;
-	return yield* NF.quote(lvl + 1, yield* NF.reduce(liquid, NF.Constructors.Rigid(lvl), "Explicit"));
+	const applied = yield* reader.local(c => EB.bind(c, { type: "Pi", variable: "v" }, domain), NF.reduce(liquid, NF.Constructors.Rigid(lvl), "Explicit"));
+	return yield* NF.quote(lvl + 1, applied);
 };

@@ -12,6 +12,21 @@ import { VerificationServiceV2 } from "../V2/service";
 import { propagate } from "../V2/utils/refinements";
 
 describe("Callback input refinements", () => {
+	it("opens each binder independently for a bare Π and a ψ with an abstract body", () => {
+		const ctx = EB.bind(mkCtx(), { type: "Pi", variable: "F" }, NF.Type);
+		const num = EB.DSL.type("Num");
+		const { answer } = run(ctx, Metas.empty, function* () {
+			const pi = EB.Constructors.Pi("x", "Explicit", num, num);
+			const psi = EB.Constructors.Psi("s", undefined, EB.DSL.bound(1));
+			return yield* Eff.traverse([pi, psi], function* (type) {
+				return yield* NF.quote(ctx.env.length, yield* propagate(yield* NF.normalize(type)));
+			});
+		});
+		assert(!Eff.failed(answer));
+		expect(answer[0]).toMatchObject({ binding: { type: "Pi", annotation: { modalities: { liquid: { variable: { type: "Meta" } } } } } });
+		expect(answer[1]).toMatchObject({ binding: { type: "Psi", requirement: { variable: { type: "Meta" } } }, body: { variable: { type: "Bound", index: 1 } } });
+	});
+
 	it.each([
 		["String", []],
 		["String -> Num", ["State", "String"]],

@@ -254,13 +254,13 @@ describe("contextual core", () => {
 		});
 	});
 
-	it.fails("preserves runtime argument arity for a typed foreign state application", () => {
+	it("preserves runtime argument arity for a typed foreign state application", () => {
 		const declaration = elaborateFrom("Num -> Num");
 		const type = runNF(mkCtx(), () => NF.normalize(declaration.structure.term), declaration.registry);
 		const ctx: EB.Context = {
 			...mkCtx(),
 			imports: { ...mkCtx().imports, external: [C.Var(C.Vars.Foreign("external")), type, []] },
-			ffi: { ...mkCtx().ffi, external: { arity: 1, compute: value => value } },
+			ffi: { ...mkCtx().ffi, external: { binders: runNF(mkCtx(), () => NF.binders(type), declaration.registry), compute: value => value } },
 		};
 		const result = runEB(ctx, () => EB.infer(parseExpr("external 7")));
 		assert(!Eff.failed(result.answer));

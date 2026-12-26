@@ -21,8 +21,8 @@ export const Patterns = {
 		Str: { tag: "Str" } as const,
 		Arith: { tag: "Arith" } as const,
 		App: { tag: "App" } as const,
-		Select: { tag: "Select" } as const,
 		Row: { tag: "Row" } as const,
+		Modal: { tag: "Modal" } as const,
 		Prop: { tag: "Prop" } as const,
 	},
 	Row: {

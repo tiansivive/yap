@@ -10,7 +10,7 @@ import * as Q from "@yap/shared/modalities/multiplicity";
 import * as Row from "@yap/shared/rows";
 import { elaborateModule } from "../../elaboration/__tests__/module";
 import { run } from "../V2/effects";
-import { formula, scope, term } from "../V2/logic/translate";
+import { bindings, formula, scope, term } from "../V2/logic/translate";
 import { meet } from "../V2/utils/refinements";
 import { subtype } from "../V2/subtype";
 import { VerificationServiceV2 } from "../V2/service";
@@ -21,6 +21,17 @@ import { ground } from "../solver/v2/quantifier/mbqi/grounding";
 import { Validity } from "../validity";
 
 describe("Logical binder identities", () => {
+	it("keeps a local's declaration level when opening an existential witness", () => {
+		const num = NF.Constructors.Atom("Num");
+		const ctx = EB.bind(defaultContext, { type: "Pi", variable: "n" }, num);
+		const type = NF.Constructors.Exists("w", num, { ctx, value: num });
+		const { answer } = run(ctx, {}, () => bindings({ local: "x" }, type));
+		assert(!Eff.failed(answer));
+		const [witness, local] = answer;
+		expect(witness.binder.level).toBeUndefined();
+		expect(local.binder).toEqual({ name: "x", sort: Build.Real, level: ctx.env.length });
+	});
+
 	it("distinguishes repeated names in the initial context", () => {
 		const num = NF.Constructors.Lit({ type: "Atom", value: "Num" });
 		const ctx = ["x", "x"].reduce((ctx, variable) => EB.bind(ctx, { type: "Pi", variable }, num), defaultContext);
@@ -72,9 +83,9 @@ describe("Logical binder identities", () => {
 		});
 		assert(!Eff.failed(answer));
 		const [outer, inner] = answer;
-		assert(outer.tag === "Select" && inner.tag === "Select" && outer.array.tag === "Var" && inner.array.tag === "Var");
+		assert(outer.tag === "App" && inner.tag === "App" && outer.head.tag === "Var" && inner.head.tag === "Var");
 
-		expect(outer.array.name).not.toBe(inner.array.name);
+		expect(outer.head.name).not.toBe(inner.head.name);
 	});
 
 	it.each([false, true])("combines captured predicates with an outer binding: %s", captured => {
@@ -91,14 +102,17 @@ describe("Logical binder identities", () => {
 		const { answer } = run(ctx, {}, function* () {
 			const combined = yield* meet(left, right);
 			assert(combined.type === "Modal");
-			const predicate = yield* NF.reduce(combined.modalities.liquid, NF.Constructors.Rigid(ctx.env.length), "Explicit");
-			const actual = yield* scope("v", { type: "Pi", variable: "v" }, num, formula(predicate));
+			const opened = function* () {
+				const predicate = yield* NF.reduce(combined.modalities.liquid, NF.Constructors.Rigid(ctx.env.length), "Explicit");
+				return yield* formula(predicate);
+			};
+			const actual = yield* scope("v", { type: "Pi", variable: "v" }, num, opened());
 			const earlier = captured ? yield* term(NF.Constructors.Rigid(0)) : Build.num(0, Build.Real);
 			const later = yield* term(NF.Constructors.Rigid(ctx.env.length - 1));
 			return { actual, earlier, later };
 		});
 		assert(!Eff.failed(answer));
-		const value = Build.var_("v", Build.Real);
+		const value = Build.var_("v", Build.Real, ctx.env.length);
 
 		expect(answer.actual).toEqual(Build.and(Build.atom(">", value, answer.earlier), Build.atom(">", value, answer.later)));
 	});
@@ -138,7 +152,7 @@ describe("Logical binder identities", () => {
 		const second = first.body;
 		assert(second.body.tag === "Implies");
 
-		expect(second.body.left).toEqual(Build.atom("=", Build.var_(second.binders[0].name, Build.Real), Build.var_(first.binders[0].name, Build.Real)));
+		expect(second.body.left).toEqual(Build.atom("=", Build.var_(second.binders[0].name, Build.Real, 1), Build.var_(first.binders[0].name, Build.Real, 0)));
 		expect(Validity.check(answer.vc).tag).toBe("valid");
 	});
 });

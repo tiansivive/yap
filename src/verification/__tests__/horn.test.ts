@@ -5,20 +5,20 @@ import { Validity } from "../validity";
 
 const { and, eq, gt, int, lt, x, y } = DSL;
 const binder = (name: string): IVL.Binder => ({ name, sort: Build.Int });
-const assume = (kappa: IVL.Kappa, ...names: string[]) => ({ kappa, params: names.map(binder) });
-const hole = (id: IVL.Kappa, ...args: IVL.Term[]) => eq(Build.hole(id, args), Build.bool(true));
+const assume = (kappa: IVL.Kappa, name: string) => ({ kappa, param: binder(name) });
+const hole = (id: IVL.Kappa, arg: IVL.Term) => eq(Build.hole(id, arg), Build.bool(true));
 
 describe("Solving emitted Horn constraints", () => {
-	it("accumulates conjuncts and guards under one set of formal parameters", () => {
+	it("accumulates conjuncts and guards under one formal parameter", () => {
 		const scope = { binders: [binder("x")], assumptions: [assume(1, "x")], guards: [] };
-		const guarded = { binders: [binder("y")], assumptions: [assume(1, "y")], guards: [gt(y, int(2))] };
+		const guarded = { binders: [binder("y")], assumptions: [assume(1, "y")], guards: [{ formula: gt(y, int(2)) }] };
 		const assignment = Horn.solve([
 			{ ...scope, goal: gt(x, int(0)) },
 			{ ...scope, goal: lt(x, int(10)) },
 			{ ...guarded, goal: lt(y, int(5)) },
 		]);
 		expect(assignment.get(1)).toEqual({
-			params: [{ name: "x", sort: Build.Int }],
+			param: { name: "x", sort: Build.Int },
 			body: and(gt(x, int(0)), lt(x, int(10)), DSL.implies(gt(x, int(2)), lt(x, int(5)))),
 		});
 		expect(Validity.check(hole(1, int(1)), assignment).tag).toBe("valid");
@@ -35,7 +35,7 @@ describe("Solving emitted Horn constraints", () => {
 	});
 
 	it("selects the innermost eligible assumption and projects a fresh alias", () => {
-		const scope = { binders: [binder("x"), binder("y")], assumptions: [assume(1, "x"), assume(2, "x"), assume(3, "y")], guards: [eq(y, x)] };
+		const scope = { binders: [binder("x"), binder("y")], assumptions: [assume(1, "x"), assume(2, "x"), assume(3, "y")], guards: [{ formula: eq(y, x) }] };
 		const assignment = Horn.solve([{ ...scope, goal: gt(x, int(0), "argument") }]);
 		expect(assignment.get(2)?.body).toEqual(gt(x, int(0), "argument"));
 		expect(assignment.get(1)?.body).toEqual(DSL.T);
@@ -55,7 +55,7 @@ describe("Solving emitted Horn constraints", () => {
 	});
 
 	it("recognizes reflexive goals and guards from different source locations", () => {
-		const scope = { binders: [binder("x")], assumptions: [assume(1, "x")], guards: [DSL.not(gt(x, int(0), "premise comparison"), "premise")] };
+		const scope = { binders: [binder("x")], assumptions: [assume(1, "x")], guards: [{ formula: DSL.not(gt(x, int(0), "premise comparison"), "premise") }] };
 		const concrete = DSL.lt(x, int(10));
 		const assignment = Horn.solve([
 			{ ...scope, guards: [], goal: concrete },
@@ -67,10 +67,9 @@ describe("Solving emitted Horn constraints", () => {
 	});
 
 	it.each([
-		{ binders: [binder("x")], assumptions: [assume(1, "x", "x")], guards: [], goal: gt(x, int(0)) },
-		{ binders: [binder("x")], assumptions: [], guards: [hole(1, int(0))], goal: gt(x, int(0)) },
+		{ binders: [binder("x")], assumptions: [], guards: [{ formula: hole(1, int(0)) }], goal: gt(x, int(0)) },
 		{ binders: [binder("x"), binder("x")], assumptions: [assume(1, "x")], guards: [], goal: gt(x, int(0)) },
-		{ binders: [binder("x"), binder("y")], assumptions: [assume(1, "x")], guards: [gt(y, int(0))], goal: lt(x, int(1)) },
+		{ binders: [binder("x"), binder("y")], assumptions: [assume(1, "x")], guards: [{ formula: gt(y, int(0)) }], goal: lt(x, int(1)) },
 		{ binders: [binder("x")], assumptions: [assume(1, "x")], guards: [], goal: Build.exists([{ name: "y", sort: Build.Int }], gt(y, x)) },
 		{ binders: [binder("x")], assumptions: [assume(1, "x")], guards: [], goal: DSL.not(hole(1, int(0))) },
 	])("leaves a requirement outside the direct fragment open: $goal.tag", constraint => {

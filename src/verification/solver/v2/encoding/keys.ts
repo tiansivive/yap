@@ -15,11 +15,10 @@ export const term = (value: IVL.Term): string =>
 		.with({ tag: "Num" }, ({ value }) => value)
 		.with({ tag: "Bool" }, ({ value }) => String(value))
 		.with({ tag: "Str" }, ({ value }) => `"${value}"`)
-		.with({ tag: "App" }, ({ head, args }) => `(${head} ${args.map(term).join(" ")})`)
+		.with({ tag: "App" }, ({ head, args }) => `(${term(head)} ${args.map(term).join(" ")})`)
 		.with({ tag: "Arith" }, ({ op, args }) => `(${op} ${term(args[0])} ${term(args[1])})`)
-		.with({ tag: "Select" }, ({ array, index }) => `(select ${term(array)} ${term(index)})`)
 		.with({ tag: "Row" }, ({ row }) => `(row ${rows(row)})`)
-		.with(Patterns.Term.Prop, Patterns.Term.Hole, term => {
+		.with(Patterns.Term.Modal, Patterns.Term.Prop, Patterns.Term.Hole, term => {
 			throw new Error(`Formula normalization must eliminate ${term.tag} before term encoding`);
 		})
 		.exhaustive();

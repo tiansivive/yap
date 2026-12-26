@@ -72,7 +72,7 @@ export const check = function* (tm: EB.Term, ty: NF.Value): Verification<Verific
 							const sort = yield* mkSort(annotation);
 							const applied = yield* NF.reduce(modalities.liquid, NF.Constructors.Rigid(ctx.env.length), "Explicit");
 							const phi = yield* formula(applied);
-							const binder = { name, sort };
+							const binder = { name, sort, level: ctx.env.length };
 							const artefacts = yield* hypotheses.local(VC.extend({ binder, premise: phi }), body);
 							const imp = yield* obligations.record("check.abs.quantification", Build.forall([binder], Build.implies(phi, artefacts.vc)), {
 								type: p(() => NF.display(type)),
@@ -251,13 +251,13 @@ export const check = function* (tm: EB.Term, ty: NF.Value): Verification<Verific
 					})
 					.otherwise(function* ([[variable, binderTy], ...rest]) {
 						const name = yield* supply.freshFrom(variable);
-						const entries = yield* bindings(name, binderTy);
+						const entries = yield* bindings({ local: name }, binderTy);
 						const vc = yield* hypotheses.local(VC.extend(...entries), scope(name, { type: "Lambda", variable }, binderTy, telescope(rest)));
 						return yield* quantify(entries, vc);
 					});
 			};
 
-			const matched = yield* bindings(yield* supply.freshNum(), met);
+			const matched = yield* bindings({ witness: yield* supply.freshNum() }, met);
 			const branchVC = yield* hypotheses.local(VC.extend(...matched), telescope(binders));
 			const vc = yield* quantify(matched, branchVC);
 			const combinedVc = Build.and(scrutineeArtefacts.vc, patternArtefacts.vc, vc);
