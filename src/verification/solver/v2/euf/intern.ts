@@ -6,6 +6,7 @@ import { match, P } from "ts-pattern";
 import { Build } from "../../ivl/build";
 import type { IVL } from "../../ivl/types";
 import { Patterns } from "../../ivl/patterns";
+import * as Keys from "../encoding/keys";
 
 export const Intern = {
 	empty: {
@@ -44,11 +45,9 @@ export const Intern = {
 				);
 				return Intern.raw(result.state, "apply", result.ids, sort);
 			})
-			.with(Patterns.Term.Var, ({ name, sort }) => Intern.raw(state, name, [], sort))
-			.with(Patterns.Term.Const, ({ name, sort }) => Intern.raw(state, name, [], sort))
-			.with(Patterns.Term.Num, ({ value, sort }) => Intern.raw(state, value, [], sort))
-			.with(Patterns.Term.Bool, ({ value }) => Intern.raw(state, String(value), [], Build.Bool))
-			.with(Patterns.Term.Str, ({ value }) => Intern.raw(state, value, [], Build.String))
+			.with(Patterns.Term.Var, Patterns.Term.Const, Patterns.Term.Num, Patterns.Term.Bool, Patterns.Term.Str, t =>
+				Intern.raw(state, Keys.term(t), [], Build.sortOf(t)),
+			)
 			.with(Patterns.Term.Arith, ({ op, args, sort }) => {
 				const left = Intern.term(state, args[0]);
 				const right = Intern.term(left.state, args[1]);

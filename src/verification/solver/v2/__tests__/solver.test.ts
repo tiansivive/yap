@@ -43,6 +43,30 @@ describe("v2 solver API", () => {
 			expect(Solver.check(formula).tag).toBe(expected);
 		});
 
+		it("combines arithmetic with equality of the callees", () => {
+			const result = Build.uninterpreted("T");
+			const sort = Build.fn([Build.Real], result);
+			const f = Build.var_("f", sort);
+			const g = Build.var_("g", sort);
+			const different = DSL.neq(Build.app(f, [plus(x, n(1))], result), Build.app(g, [n(6)], result));
+			const fixed = DSL.eq(x, n(5));
+			expect(Solver.check(DSL.and(fixed, DSL.eq(f, g), different)).tag).toBe("unsat");
+			expect(Solver.check(DSL.and(fixed, DSL.or(DSL.eq(f, g), DSL.neq(f, g)), different)).tag).toBe("sat");
+		});
+
+		it("uses congruent numeric results in arithmetic", () => {
+			const f = (t: typeof x) => Build.app("f", [t], Build.Real);
+			const less = DSL.lt(plus(f(x), n(1)), plus(f(y), n(1)));
+			expect(Solver.check(DSL.and(DSL.eq(x, y), less)).tag).toBe("unsat");
+		});
+
+		it("keeps shared numeric variables distinct from string literals", () => {
+			const f = (t: typeof x) => Build.app("f", [t], Build.Bool);
+			const equal = DSL.and(DSL.lte(x, y), DSL.lte(y, x));
+			expect(Solver.check(DSL.and(equal, DSL.neq(f(x), f(y)))).tag).toBe("unsat");
+			expect(Solver.check(DSL.and(equal, DSL.eq(f(x), f(y)), DSL.neq(Build.str("x"), Build.str("y")))).tag).toBe("sat");
+		});
+
 		it("splits only when the candidate hits the excluded value", () => {
 			const different = DSL.neq(x, n(0));
 			const strict = Solver.run(DSL.and(DSL.gt(x, n(0)), different));

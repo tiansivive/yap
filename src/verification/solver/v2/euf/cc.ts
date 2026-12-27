@@ -83,7 +83,8 @@ export const CC = {
 	explain: (state: CC.State, a: Enode.Id, b: Enode.Id): readonly Literal[] =>
 		match(equivalent(state, a, b))
 			.with(false, () => [])
-			.with(true, () => Unique.literals(state.mergeLog.filter(reason => MergeScope.touches(state, reason, a, b)).map(reason => reason.reason)))
+			/* Congruence can depend on earlier merges of the callee and arguments in other classes. */
+			.with(true, () => Unique.literals(state.mergeLog.map(merge => merge.reason)))
 			.exhaustive(),
 };
 
@@ -273,14 +274,9 @@ const Active = {
 
 const ConflictClause = {
 	from: (literal: Literal, justification: readonly Literal[]): Clause.T => ({
-		literals: [...justification.map(Lit.negate), Lit.negate(literal)],
+		literals: Unique.literals([...justification, literal]).map(Lit.negate),
 		origin: "euf:disequality-conflict",
 	}),
-};
-
-const MergeScope = {
-	touches: (state: CC.State, reason: Merge.Reason, a: Enode.Id, b: Enode.Id): boolean =>
-		(equivalent(state, reason.a, a) && equivalent(state, reason.b, b)) || (equivalent(state, reason.a, b) && equivalent(state, reason.b, a)),
 };
 
 const Unique = {

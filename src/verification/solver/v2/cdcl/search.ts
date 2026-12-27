@@ -24,7 +24,8 @@ export namespace CDCL {
 
 	export const solveTrace = (clauses: Clause.T[]): Core.Solver<Result> =>
 		Core.Do(function* () {
-			const state = Search.initial(clauses);
+			const { encoding } = yield* Core.State.get();
+			const state = Search.initial(clauses, encoding.atoms.keys());
 			yield* Search.replace(state);
 			return yield* propagate(state);
 		});
