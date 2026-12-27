@@ -158,6 +158,18 @@ describe("v2 solver API", () => {
 		expect(Solver.check(formula).tag).toBe(expected);
 	});
 
+	it("instantiates integer binders when the only literal is real", () => {
+		const binders = [
+			{ name: "n", sort: Build.Int },
+			{ name: "r", sort: Build.Real },
+		];
+		const n = Build.var_("n", Build.Int);
+		const r = Build.var_("r", Build.Real);
+		const body = DSL.implies(DSL.eq(r, Build.num("0.5", Build.Real)), DSL.neq(n, n));
+
+		expect(Solver.check(DSL.forall(binders, body)).tag).toBe("unsat");
+	});
+
 	it("detects an EUF congruence contradiction v1 misses", () => {
 		const f_x = Build.app("f", [DSL.x], Build.Int);
 		const f_y = Build.app("f", [DSL.y], Build.Int);
