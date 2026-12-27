@@ -57,7 +57,7 @@ exports[`v2 trace presentation > replay snapshots > EUF congruence contradiction
   active (= x y)
   merge x = y    reason: (= x y)
   classes: {x, y}  {f}  {apply(f, x)}  {apply(f, y)}
-  merge apply(f, x) = apply(f, y)    reason: (= x y)
+  merge apply(f, x) = apply(f, y)    reason: congruence on x = y
   classes: {x, y}  {f}  {apply(f, x), apply(f, y)}
   assert $slack((= x y)) >= 0 -> $slack((= x y)) in [0, inf]
   assert $slack((= x y)) <= 0 -> $slack((= x y)) in [0, 0]

@@ -180,22 +180,23 @@ namespace ReplayEUF {
 		const line = (text: string): string => `  ${text}`;
 		return match(event)
 			.with({ tag: "active" }, ({ literal }) => ({ state: prepared.state, lines: [...prepared.lines, line(`active ${literal_(literal, opts.encoding)}`)] }))
-			.with({ tag: "merge" }, ({ a, b, reason }) => {
+			.with({ tag: "merge" }, { tag: "congruence" }, edge => {
+				const { a, b } = edge;
 				const classes = merge(prepared.state.classes, a, b);
+				const reason = match(edge)
+					.with({ tag: "merge" }, e => literal_(e.reason, opts.encoding))
+					.with({ tag: "congruence" }, ({ children }) => `congruence on ${children.map(p => `${name(opts.arena, p.a)} = ${name(opts.arena, p.b)}`).join(", ")}`)
+					.exhaustive();
 				return {
 					state: { ...prepared.state, classes },
 					lines: [
 						...prepared.lines,
-						line(`merge ${name(opts.arena, a)} = ${name(opts.arena, b)}    reason: ${literal_(reason, opts.encoding)}`),
+						line(`merge ${name(opts.arena, a)} = ${name(opts.arena, b)}    reason: ${reason}`),
 						line(`classes: ${classes_(classes, opts.arena)}`),
 					],
 				};
 			})
 			.with({ tag: "skip" }, ({ root }) => ({ state: prepared.state, lines: [...prepared.lines, line(`skip ${name(opts.arena, root)} already equal`)] }))
-			.with({ tag: "congruence" }, ({ left, right }) => ({
-				state: prepared.state,
-				lines: [...prepared.lines, line(`congruence ${name(opts.arena, left)} ~= ${name(opts.arena, right)}`)],
-			}))
 			.with({ tag: "scan" }, ({ literal, equal }) => ({
 				state: prepared.state,
 				lines: [...prepared.lines, line(`scan active ${literal_(literal, opts.encoding)} -> ${equal ? "same class, conflict" : "ok"}`)],
