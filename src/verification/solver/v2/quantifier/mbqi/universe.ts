@@ -18,8 +18,8 @@ export const sort = (s: IVL.Sort): string => sort_(s);
 const sort_ = (s: IVL.Sort): string =>
 	match(s)
 		.with(Patterns.Sort.Bool, () => "Bool")
-		.with(Patterns.Sort.Int, () => "Num")
-		.with(Patterns.Sort.Real, () => "Num")
+		.with(Patterns.Sort.Int, () => "Int")
+		.with(Patterns.Sort.Real, () => "Real")
 		.with(Patterns.Sort.String, () => "String")
 		.with(Patterns.Sort.Unit, () => "Unit")
 		.with(Patterns.Sort.Row, () => "Row")
@@ -115,6 +115,7 @@ namespace Term {
 					.exhaustive(),
 			)
 			.with(Patterns.Term.Const, () => [term])
+			.with({ ...Patterns.Term.Num, sort: Patterns.Sort.Int }, ({ value }) => [term, Build.num(value, Build.Real)])
 			.with(Patterns.Term.Num, () => [term])
 			.with(Patterns.Term.Bool, () => [term])
 			.with(Patterns.Term.Str, () => [term])

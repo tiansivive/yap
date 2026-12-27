@@ -67,6 +67,38 @@ describe("v2 E-matching rounds", () => {
 });
 
 describe("v2 MBQI", () => {
+	it.each([
+		["0.3", "tautology"],
+		["0.4", "contradiction"],
+	])("classifies 0.2 + 0.1 = %s as a %s", (expected, classification) => {
+		const x = Build.var_("x", Build.Real);
+		const sum = Build.arith("+", x, Build.num("0.1", Build.Real), Build.Real);
+		const body = DSL.implies(DSL.eq(x, Build.num("0.2", Build.Real)), DSL.eq(sum, Build.num(expected, Build.Real)));
+		const formula = DSL.forall([{ name: "x", sort: Build.Real }], body);
+		const [result] = run(MBQI.round(), withArena(EUF.Intern.empty, State.from(Triggers.extract(formula))));
+
+		const instance = result.instantiations.find(i => i.substitution.get("x") === "0.2");
+		expect(instance?.simplification.tag).toBe(classification);
+	});
+
+	it("keeps integer witnesses integral when real literals share a quantified body", () => {
+		const n = Build.var_("n", Build.Int);
+		const r = Build.var_("r", Build.Real);
+		const body = DSL.implies(DSL.eq(r, Build.num("0.5", Build.Real)), DSL.neq(DSL.mul(DSL.int(2), n), DSL.int(1)));
+		const formula = DSL.forall(
+			[
+				{ name: "n", sort: Build.Int },
+				{ name: "r", sort: Build.Real },
+			],
+			body,
+		);
+		const [result] = run(MBQI.round(), withArena(EUF.Intern.empty, State.from(Triggers.extract(formula))));
+
+		expect(result.lemmas).toEqual([]);
+		expect(result.instantiations.some(i => i.substitution.get("n") === "1" && i.substitution.get("r") === "0.5")).toBe(true);
+		expect(result.instantiations.some(i => i.substitution.get("n") === "0.5")).toBe(false);
+	});
+
 	it("detects triggerless arithmetic contradiction from body constants", () => {
 		const v = Build.var_("v", Build.Real);
 		const formula = DSL.forall(

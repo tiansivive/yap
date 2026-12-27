@@ -6,7 +6,11 @@ import { match } from "ts-pattern";
 import { Patterns } from "./patterns";
 import type { IVL } from "./types";
 
-export function scoped(accepts: (variable: IVL.Binder) => boolean, predicates: "concrete" | "open" = "concrete") {
+type Reference = Extract<IVL.Term, { tag: "Var" | "Hole" }>;
+
+export const concrete = (accepts: (variable: IVL.Binder) => boolean) => scoped(ref => ref.tag === "Var" && accepts(ref));
+
+export function scoped(accepts: (reference: Reference) => boolean) {
 	return { formula, term };
 
 	function formula(input: IVL.Formula): boolean {
@@ -28,7 +32,7 @@ export function scoped(accepts: (variable: IVL.Binder) => boolean, predicates: "
 			.with(Patterns.Term.App, ({ head, args }) => term(head) && args.every(term))
 			.with(Patterns.Term.Arith, ({ args }) => args.every(term))
 			.with(Patterns.Term.Num, Patterns.Term.Str, Patterns.Term.Bool, Patterns.Term.Const, () => true)
-			.with(Patterns.Term.Hole, ({ arg }) => predicates === "open" && term(arg))
+			.with(Patterns.Term.Hole, hole => accepts(hole) && term(hole.arg))
 			.with(Patterns.Term.Row, () => false)
 			.exhaustive();
 	}

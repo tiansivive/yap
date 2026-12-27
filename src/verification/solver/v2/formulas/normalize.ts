@@ -4,7 +4,7 @@
 
 import type * as Horn from "../../../horn";
 import * as Arithmetic from "../../ivl/arithmetic";
-import { Substitute } from "../../ivl/substitute";
+import * as Simplify from "../../ivl/simplify";
 import { match, P } from "ts-pattern";
 import { Build } from "../../ivl/build";
 import { Patterns } from "../../ivl/patterns";
@@ -41,7 +41,7 @@ export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): I
 						return reject(hole);
 					}
 					const env = new Map([[definition.param.name, hole.arg]]);
-					return Lift.term(Build.prop(Substitute.formula(definition.body, env)), body, origin);
+					return Lift.term(Build.prop(Simplify.run(definition.body, env)), body, origin);
 				})
 				.with(Patterns.Term.Modal, ({ value }) => Lift.term(value, body, origin))
 				.with(Patterns.Term.Prop, ({ value }) => {
