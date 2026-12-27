@@ -6,9 +6,10 @@ import * as O from "fp-ts/lib/Option";
 import { pipe } from "fp-ts/lib/function";
 import * as RA from "fp-ts/ReadonlyArray";
 import fp from "lodash/fp";
-import { isEqual, isEqualWith, isObject, omit, uniqBy } from "lodash";
+import { isEqual, isEqualWith, isObject, omit } from "lodash";
 import { isMatching, match } from "ts-pattern";
 import { Build, Patterns, type IVL } from "./solver/ivl";
+import { boundBy, distinct, sameBinder, scoped } from "./solver/ivl/scope";
 import { Substitute } from "./solver/ivl/substitute";
 
 export const Positive = { tag: "Atom", op: "=", args: [Patterns.Term.Hole, { tag: "Bool", value: true }] } as const;
@@ -42,10 +43,11 @@ const requirements = (clause: Constraint): O.Option<Use[]> => {
 	if (guards.some(isMatching(Patterns.Formula.False))) {
 		return O.some([]);
 	}
-	const bound = (v: IVL.Binder) => binders.some(b => sameBinder(b, v));
+	const bound = boundBy(binders);
+	const scope = scoped(bound);
 	const candidates = assumptions.filter(({ param }) => bound(param));
 	const definitions: Definition[] = candidates.map(({ kappa, param }) => ({ tag: "Definition", kappa, predicate: { param, body: Build.true_() } }));
-	const wellScoped = distinct(binders) && candidates.length === assumptions.length && guards.every(g => scoped(g, bound));
+	const wellScoped = distinct(binders) && candidates.length === assumptions.length && guards.every(scope.formula);
 	const open = (): Use[] => candidates.map(({ kappa }) => ({ tag: "Open", kappa }));
 
 	return match(goal)
@@ -58,25 +60,19 @@ const requirements = (clause: Constraint): O.Option<Use[]> => {
 			g => discharged(g, guards, candidates),
 			() => O.some(definitions),
 		)
-		.with(Positive, ({ args: [hole] }): O.Option<Use[]> => (term(hole.arg, bound) ? O.some<Use[]>([...open(), { tag: "Goal", kappa: hole.kappa }]) : O.none))
-		.when(
-			g => scoped(g, bound),
-			() => {
-				const selected = innermost(candidates, clause);
-				return O.some(selected ? [...definitions, selected] : open());
-			},
-		)
+		.with(Positive, ({ args: [hole] }): O.Option<Use[]> => (scope.term(hole.arg) ? O.some<Use[]>([...open(), { tag: "Goal", kappa: hole.kappa }]) : O.none))
+		.when(scope.formula, () => {
+			const selected = innermost(candidates, clause);
+			return O.some(selected ? [...definitions, selected] : open());
+		})
 		.otherwise(() => O.none);
 };
-
-const sameBinder = (a: IVL.Binder, b: IVL.Binder) => a.name === b.name && isEqual(a.sort, b.sort);
-const distinct = (binders: readonly IVL.Binder[]) => uniqBy(binders, b => b.name).length === binders.length;
 
 const discharged = (goal: IVL.Formula, guards: readonly IVL.Formula[], assumptions: readonly Assumption[]): boolean =>
 	guards.some(p => isEqualWith(p, goal, ignoreOrigin)) ||
 	match(goal)
 		.with(Positive, ({ args: [hole] }) => assumptions.some(({ kappa, param }) => hole.kappa === kappa && isEqual(hole.arg, variable(param))))
-		.with({ tag: "Atom", op: "=" }, ({ args: [a, b] }) => isEqual(a, b) && scoped(goal, () => true))
+		.with({ tag: "Atom", op: "=" }, ({ args: [a, b] }) => isEqual(a, b) && scoped(() => true).formula(goal))
 		.otherwise(() => false);
 
 // Formula origins describe proof diagnostics. The same premise can reach its goal from a different source site.
@@ -99,8 +95,9 @@ const abstract = ({ param, level = 0 }: Assumption, { binders, guards: premises,
 	const outer = (v: IVL.Binder) => v.level !== undefined && v.level < level && binders.some(b => b.level === v.level && sameBinder(b, v));
 	const accepts = (v: IVL.Binder) => sameBinder(param, v) || outer(v);
 	// Keep a requirement such as live s Fetch on s when a later argument is in scope.
-	const onlyOuter = scoped(goal, outer) && !scoped(goal, () => false);
-	if (onlyOuter || !scoped(goal, accepts)) {
+	const onlyOuter = scoped(outer).formula(goal) && !scoped(() => false).formula(goal);
+	const scope = scoped(accepts);
+	if (onlyOuter || !scope.formula(goal)) {
 		return undefined;
 	}
 	// A caller already satisfies the contracts of earlier binders. Branch and subtype
@@ -111,35 +108,16 @@ const abstract = ({ param, level = 0 }: Assumption, { binders, guards: premises,
 		match(guard)
 			.with(Alias, ({ args: [left, right] }) => {
 				const elsewhere = [goal, ...guards.filter(g => g !== guard)];
-				const isolated = (v: IVL.Binder) => !accepts(v) && elsewhere.every(f => scoped(f, other => other.name !== v.name));
+				const isolated = (v: IVL.Binder) => !accepts(v) && elsewhere.every(scoped(other => other.name !== v.name).formula);
 				return !isEqual(left.sort, right.sort) || !(isolated(left) || isolated(right));
 			})
 			.otherwise(() => true),
 	);
-	if (!local.every(g => scoped(g, accepts))) {
+	if (!local.every(scope.formula)) {
 		return undefined;
 	}
 	return local.length ? Build.implies(Build.and(...local), goal, goal.origin) : goal;
 };
-
-const scoped = (f: IVL.Formula, accepts: (v: IVL.Binder) => boolean): boolean =>
-	match(f)
-		.with(Patterns.Formula.And, Patterns.Formula.Or, ({ values }) => values.every(value => scoped(value, accepts)))
-		.with(Patterns.Formula.Not, ({ value }) => scoped(value, accepts))
-		.with(Patterns.Formula.Implies, ({ left, right }) => scoped(left, accepts) && scoped(right, accepts))
-		.with(Patterns.Formula.Atom, ({ args }) => args.every(t => term(t, accepts)))
-		.with(Patterns.Formula.True, Patterns.Formula.False, () => true)
-		.otherwise(() => false);
-
-const term = (t: IVL.Term, accepts: (v: IVL.Binder) => boolean): boolean =>
-	match(t)
-		.with(Patterns.Term.Var, accepts)
-		.with(Patterns.Term.Modal, ({ value }) => term(value, accepts))
-		.with(Patterns.Term.Prop, ({ value }) => scoped(value, accepts))
-		.with(Patterns.Term.App, ({ head, args }) => term(head, accepts) && args.every(arg => term(arg, accepts)))
-		.with(Patterns.Term.Arith, ({ args }) => args.every(arg => term(arg, accepts)))
-		.with(Patterns.Term.Num, Patterns.Term.Str, Patterns.Term.Bool, Patterns.Term.Const, () => true)
-		.otherwise(() => false);
 
 const variable = ({ name, sort, level }: IVL.Binder) => Build.var_(name, sort, level);
 
