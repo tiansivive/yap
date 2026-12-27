@@ -14,7 +14,7 @@ import type * as Encoding from "./encoding";
 import { CNF } from "./encoding";
 import type * as EUF from "./euf";
 import * as Formulas from "./formulas";
-import { OpenPredicate } from "./formulas/normalize";
+import { OpenPredicate } from "./formulas/prepare";
 import * as Quantifier from "./quantifier";
 import * as Trace from "./trace";
 import * as Theory from "./theory";

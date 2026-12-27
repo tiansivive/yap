@@ -1,4 +1,4 @@
-// Ground arithmetic shared by IVL simplification and solver preparation.
+// Reduce ground arithmetic when IVL can express the exact result.
 // IVL = Intermediate Verification Language.
 // https://github.com/tiansivive/z-yap/blob/main/zettels/vc-ir.md
 

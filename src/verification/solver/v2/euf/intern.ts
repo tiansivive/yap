@@ -55,7 +55,7 @@ export const Intern = {
 			})
 			.with(Patterns.Term.Row, ({ sort }) => Intern.raw(state, "row", [], sort))
 			.with(Patterns.Term.Modal, Patterns.Term.Prop, Patterns.Term.Hole, term => {
-				throw new Error(`Formula normalization must eliminate ${term.tag} before term interning`);
+				throw new Error(`Formula preparation must eliminate ${term.tag} before term interning`);
 			})
 			.exhaustive(),
 

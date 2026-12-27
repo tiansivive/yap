@@ -66,8 +66,12 @@ function* simplifyGuard(guard: IVL.Guard) {
 	return { ...guard, formula: yield* formula(guard.formula) };
 }
 
-export function run(input: IVL.Formula, bindings: Bindings = RM.empty): IVL.Formula {
-	const [result] = Eff.run(() => formula(input), [env.handlers(bindings)]);
+export const run = (input: IVL.Formula, bindings: Bindings = RM.empty) => interpret(bindings, () => formula(input));
+
+export const runTerms = (inputs: IVL.Term[]) => interpret(RM.empty, () => Eff.traverse(inputs, term));
+
+function interpret<A>(bindings: Bindings, program: () => Simplification<A>): A {
+	const [result] = Eff.run(program, [env.handlers(bindings)]);
 	return result;
 }
 
@@ -97,7 +101,7 @@ export function* formula(input: IVL.Formula): Simplification<IVL.Formula> {
 		.exhaustive();
 }
 
-export function* term(input: IVL.Term): Simplification<IVL.Term> {
+function* term(input: IVL.Term): Simplification<IVL.Term> {
 	return yield* match(input)
 		.with(Patterns.Term.Var, v => env.asks(bindings => bindings.get(v.name) ?? v))
 		.with(Patterns.Term.Hole, function* (hole) {

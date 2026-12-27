@@ -1,13 +1,12 @@
-// Formula normalization for the v2 solver pipeline.
+// Formula preparation for the v2 solver pipeline.
 // IVL = Intermediate Verification Language.
 // https://github.com/tiansivive/z-yap/blob/main/zettels/cdcl-t-solver.md
 
 import type * as Horn from "../../../horn";
-import * as Arithmetic from "../../ivl/arithmetic";
-import * as Simplify from "../../ivl/simplify";
 import { match, P } from "ts-pattern";
 import { Build } from "../../ivl/build";
 import { Patterns } from "../../ivl/patterns";
+import * as Simplify from "../../ivl/simplify";
 import type { IVL } from "../../ivl/types";
 
 export const OpenPredicate = Symbol("OpenPredicate");
@@ -16,7 +15,10 @@ const reject = (hole: IVL.Hole): never => {
 	throw new Error(`Unsolved predicate ?${hole.kappa}`, { cause: OpenPredicate });
 };
 
-export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): IVL.Formula => {
+export const prepare = (formula: IVL.Formula, assignment?: Horn.Assignment): IVL.Formula => {
+	// Simplify stops at binders. Each quantified body starts its own scope.
+	const scope = (input: IVL.Formula): IVL.Formula => Simplify.run(visit(input));
+
 	const visit = (formula: IVL.Formula): IVL.Formula =>
 		match(formula)
 			.with(Patterns.Formula.True, Patterns.Formula.False, f => f)
@@ -24,11 +26,9 @@ export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): I
 			.with(Patterns.Formula.And, ({ values, origin }) => Build.andWithOrigin(values.map(visit), origin))
 			.with(Patterns.Formula.Or, ({ values, origin }) => Build.orWithOrigin(values.map(visit), origin))
 			.with(Patterns.Formula.Implies, ({ left, right, origin }) => Build.implies(visit(left), visit(right), origin))
-			.with(Patterns.Formula.Forall, ({ binders, body, triggers: hints, origin }) => Build.forall(binders, visit(body), origin, triggers(hints)))
-			.with(Patterns.Formula.Exists, ({ binders, body, origin }) => Build.exists(binders, visit(body), origin))
-			.with(Patterns.Formula.Atom, ({ op, args, origin }) =>
-				Lift.args(args.map(normalizeTerm), ([left, right]) => Bool.atom(op, [left, right], origin), origin),
-			)
+			.with(Patterns.Formula.Forall, ({ binders, body, triggers: hints, origin }) => Build.forall(binders, scope(body), origin, triggers(hints)))
+			.with(Patterns.Formula.Exists, ({ binders, body, origin }) => Build.exists(binders, scope(body), origin))
+			.with(Patterns.Formula.Atom, ({ op, args, origin }) => Lift.args(args, ([left, right]) => Bool.atom(op, [left, right], origin), origin))
 			.exhaustive();
 
 	/* Splitting at the containing atom keeps each formula value inside its original binders. */
@@ -77,7 +77,7 @@ export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): I
 			.otherwise(hints =>
 				match(hints.filter(({ terms }) => !terms.some(Pending.term)))
 					.with([], () => undefined)
-					.otherwise(safe => safe),
+					.otherwise(safe => safe.map(({ terms }) => ({ terms: Simplify.runTerms(terms) }))),
 			);
 
 	const Pending = {
@@ -98,7 +98,7 @@ export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): I
 				.exhaustive(),
 	};
 
-	return visit(formula);
+	return scope(formula);
 };
 
 /* Expressing both Boolean literals through equality to true makes their distinction visible to the solver. */
@@ -122,8 +122,3 @@ const Bool = {
 			.with(false, () => Build.false_(origin))
 			.exhaustive(),
 };
-
-const normalizeTerm = (term: IVL.Term): IVL.Term =>
-	match(term)
-		.with(Patterns.Term.Arith, ({ op, args, sort }) => Arithmetic.reduce(op, normalizeTerm(args[0]), normalizeTerm(args[1]), sort))
-		.otherwise(t => t);

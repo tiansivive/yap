@@ -3,22 +3,22 @@
 
 import type * as Horn from "../../../horn";
 import type { IVL } from "../../ivl/types";
-import { normalize } from "./normalize";
+import { prepare } from "./prepare";
 import { separate } from "./separate";
 import { skolemize } from "./skolem";
 
 export const run = (formula: IVL.Formula, assignment?: Horn.Assignment): Result => {
-	const normalized = normalize(formula, assignment);
-	const skolemized = skolemize(normalized);
+	const prepared = prepare(formula, assignment);
+	const skolemized = skolemize(prepared);
 	const separated = separate(skolemized);
-	return { normalized, skolemized, ...separated };
+	return { prepared, skolemized, ...separated };
 };
 
 export type Result = {
-	normalized: IVL.Formula;
+	prepared: IVL.Formula;
 	skolemized: IVL.Formula;
 	propositional: IVL.Formula;
 	quantifiers: IVL.Formula[];
 };
 
-export { normalize, separate, skolemize };
+export { prepare, separate, skolemize };

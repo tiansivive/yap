@@ -131,7 +131,7 @@ namespace Term {
 			)
 			.with(Patterns.Term.Arith, ({ op, args, sort }) => Build.arith(op, substitute(args[0], sub), substitute(args[1], sub), sort))
 			.with(Patterns.Term.Prop, () => {
-				throw new Error("Formula normalization must eliminate Prop before substitution");
+				throw new Error("Formula preparation must eliminate Prop before substitution");
 			})
 			.otherwise(t => t);
 }
