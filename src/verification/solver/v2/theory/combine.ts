@@ -4,6 +4,7 @@ import { Patterns } from "../../ivl/patterns";
 import type { IVL } from "../../ivl/types";
 import { CNF, type State } from "../encoding";
 import * as Keys from "../encoding/keys";
+import type { State as TheoryState } from "./orchestrate";
 
 /* CDCL chooses an arrangement of the shared terms. Both theories check the same signed literals. */
 export const combine = (encoding: State): State =>
@@ -24,7 +25,7 @@ const shared = (encoding: State): IVL.Term[] => {
 	return [...terms("euf")].filter(([key]) => arithmetic.has(key)).map(([, term]) => term);
 };
 
-type Theory = "arithmetic" | "euf";
+type Theory = keyof TheoryState;
 type Use = { term: IVL.Term; owner: Theory; context: Theory };
 
 const numeric = (term: IVL.Term) =>
