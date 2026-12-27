@@ -7,9 +7,9 @@ import * as Eff from "@yap/utils/effects";
 import { elaborateModule } from "../../elaboration/__tests__/module";
 import { hypotheses, run, VC } from "../V2/effects";
 import { VerificationServiceV2 } from "../V2/service";
-import * as Horn from "../horn";
 import { Build, DSL } from "../solver/ivl";
 import { Validity } from "../validity";
+import { solve } from "./constraints";
 
 const source = String.raw`
 foreign Fetch: Effect String Num;
@@ -56,7 +56,7 @@ describe("Deferred verification constraints", () => {
 		const { tm, ty, ctx, registry } = declaration.elaborated;
 		const { answer, constraints } = VerificationServiceV2().letdec(name, tm, ty, ctx, registry);
 		assert(!Eff.failed(answer));
-		const assignment = Horn.solve(constraints);
+		const assignment = solve(constraints);
 		expect(Validity.check(answer.vc).tag).toBe(before);
 		expect(Validity.check(answer.vc, assignment).tag).toBe(after);
 		if (after !== "valid") {

@@ -50,7 +50,8 @@ export function* implication({ binders, assumptions, guards, goal }: Scope & IVL
 
 function definition(binder: IVL.Binder, earlier: readonly IVL.Binder[], guards: readonly IVL.Guard[]) {
 	const witness = { ...Patterns.Term.Var, name: binder.name };
-	const outer = scoped(boundBy(earlier), "open");
+	// A predicate on the defining side is still a dependency for Horn to account for.
+	const outer = scoped(boundBy(earlier));
 	return RA.findFirstMap((guard: IVL.Guard) => {
 		const rhs = match(guard.formula)
 			.with({ ...Equality, args: [witness, P._] }, ({ args }) => args[1])

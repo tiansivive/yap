@@ -13,7 +13,7 @@ export function* infer(program: Verification<VerificationArtefacts>): Verificati
 	const depth = (yield* reader.ask()).env.length;
 	const initial = yield* Metas.registry.get();
 	const [result, clauses] = yield* constraints.listen(program);
-	const assignment = Horn.solve(clauses);
+	const assignment = yield* Horn.solve(clauses);
 	const { binders, guards } = yield* hypotheses.ask();
 	const vc = guards.length ? Build.forall([...binders], Build.implies(Build.and(...guards.map(g => g.formula)), result.vc)) : result.vc;
 	const validity = Validity.check(vc, assignment);

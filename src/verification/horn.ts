@@ -2,6 +2,7 @@
 // that can express it in its creation scope. IVL = Intermediate Verification Language.
 // https://github.com/tiansivive/z-yap/blob/main/zettels/refinement-inference.md
 
+import * as Eff from "@yap/utils/effects";
 import * as O from "fp-ts/lib/Option";
 import { pipe } from "fp-ts/lib/function";
 import * as RA from "fp-ts/ReadonlyArray";
@@ -10,15 +11,18 @@ import { isEqual, isEqualWith, isObject, omit } from "lodash";
 import { isMatching, match } from "ts-pattern";
 import { Build, Patterns, type IVL } from "./solver/ivl";
 import { boundBy, distinct, sameBinder, scoped } from "./solver/ivl/scope";
+import * as Simplify from "./solver/ivl/simplify";
 import { Substitute } from "./solver/ivl/substitute";
 
 export const Positive = { tag: "Atom", op: "=", args: [Patterns.Term.Hole, { tag: "Bool", value: true }] } as const;
+export const Assumed = { ...Positive, args: [{ ...Patterns.Term.Hole, arg: Patterns.Term.Var }, Positive.args[1]] } as const;
 const Alias = { tag: "Atom", op: "=", args: [Patterns.Term.Var, Patterns.Term.Var] } as const;
 
-export const solve = (constraints: readonly Constraint[]): Assignment =>
-	pipe(
-		constraints,
-		O.traverseArray(requirements),
+export function* solve(constraints: readonly Constraint[]): Eff.Eff<never, Assignment> {
+	const uses = yield* Eff.traverse(constraints, requirements);
+	return pipe(
+		uses,
+		O.sequenceArray,
 		O.getOrElse(RA.zero<Use[]>),
 		RA.flatten,
 		fp.groupBy<Use>("kappa"),
@@ -26,9 +30,10 @@ export const solve = (constraints: readonly Constraint[]): Assignment =>
 		RA.flatMap(combine),
 		entries => new Map(entries),
 	);
+}
 
 export type Assumption = { kappa: IVL.Kappa; param: IVL.Binder; level?: number };
-export type Guard = { formula: IVL.Formula; declaredAt?: number };
+export type Guard = IVL.Guard;
 export type Scope = { binders: readonly IVL.Binder[]; assumptions: readonly Assumption[]; guards: readonly Guard[] };
 export type Constraint = Scope & { goal: IVL.Formula };
 export type Predicate = { param: IVL.Binder; body: IVL.Formula };
@@ -37,9 +42,14 @@ export type Assignment = ReadonlyMap<IVL.Kappa, Predicate>;
 type Definition = { tag: "Definition"; kappa: IVL.Kappa; predicate: Predicate };
 type Use = Definition | { tag: "Open"; kappa: IVL.Kappa } | { tag: "Goal"; kappa: IVL.Kappa };
 
-const requirements = (clause: Constraint): O.Option<Use[]> => {
-	const { binders, assumptions, goal } = clause;
-	const guards = clause.guards.map(g => g.formula);
+function* requirements(clause: Constraint) {
+	const implication = yield* Simplify.implication(clause);
+	return classify(clause, implication);
+}
+
+function classify({ binders, assumptions }: Scope, implication: IVL.Implication): O.Option<Use[]> {
+	const { goal } = implication;
+	const guards = implication.guards.map(g => g.formula);
 	if (guards.some(isMatching(Patterns.Formula.False))) {
 		return O.some([]);
 	}
@@ -62,16 +72,16 @@ const requirements = (clause: Constraint): O.Option<Use[]> => {
 		)
 		.with(Positive, ({ args: [hole] }): O.Option<Use[]> => (scope.term(hole.arg) ? O.some<Use[]>([...open(), { tag: "Goal", kappa: hole.kappa }]) : O.none))
 		.when(scope.formula, () => {
-			const selected = innermost(candidates, clause);
+			const selected = innermost(candidates, binders, implication);
 			return O.some(selected ? [...definitions, selected] : open());
 		})
 		.otherwise(() => O.none);
-};
+}
 
 const discharged = (goal: IVL.Formula, guards: readonly IVL.Formula[], assumptions: readonly Assumption[]): boolean =>
 	guards.some(p => isEqualWith(p, goal, ignoreOrigin)) ||
 	match(goal)
-		.with(Positive, ({ args: [hole] }) => assumptions.some(({ kappa, param }) => hole.kappa === kappa && isEqual(hole.arg, variable(param))))
+		.with(Assumed, ({ args: [hole] }) => assumptions.some(({ kappa, param }) => hole.kappa === kappa && sameBinder(hole.arg, param)))
 		.with({ tag: "Atom", op: "=" }, ({ args: [a, b] }) => isEqual(a, b) && scoped(() => true).formula(goal))
 		.otherwise(() => false);
 
@@ -81,16 +91,16 @@ const ignoreOrigin = (left: unknown, right: unknown): boolean | undefined =>
 		? isEqualWith(omit(left, "origin"), omit(right, "origin"), ignoreOrigin)
 		: undefined;
 
-const innermost = (candidates: Assumption[], clause: Constraint): Definition | undefined =>
+const innermost = (candidates: Assumption[], binders: readonly IVL.Binder[], implication: IVL.Implication): Definition | undefined =>
 	candidates.reduceRight<Definition | undefined>((selected, candidate) => {
 		if (selected) {
 			return selected;
 		}
-		const body = abstract(candidate, clause);
+		const body = abstract(candidate, binders, implication);
 		return body && { tag: "Definition", kappa: candidate.kappa, predicate: { param: candidate.param, body } };
 	}, undefined);
 
-const abstract = ({ param, level = 0 }: Assumption, { binders, guards: premises, goal }: Constraint): IVL.Formula | undefined => {
+const abstract = ({ param, level = 0 }: Assumption, binders: readonly IVL.Binder[], { guards: premises, goal }: IVL.Implication): IVL.Formula | undefined => {
 	// A match witness can share a level with a lexical binding in the branch.
 	const outer = (v: IVL.Binder) => v.level !== undefined && v.level < level && binders.some(b => b.level === v.level && sameBinder(b, v));
 	const accepts = (v: IVL.Binder) => sameBinder(param, v) || outer(v);

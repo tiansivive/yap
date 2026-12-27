@@ -176,11 +176,9 @@ export const constraints = Eff.writer(getMonoid<Horn.Constraint>());
 
 export type Hypothesis = { binder: IVL.Binder; premise?: IVL.Formula };
 
-const Assumed = { ...Horn.Positive, args: [{ ...Patterns.Term.Hole, arg: Patterns.Term.Var }, Horn.Positive.args[1]] } as const;
-
 const classify = (guard: Horn.Guard): E.Either<Horn.Guard, Horn.Assumption> =>
 	match(guard.formula)
-		.with(Assumed, ({ args: [{ kappa, arg }] }) => {
+		.with(Horn.Assumed, ({ args: [{ kappa, arg }] }) => {
 			const { tag: _, ...param } = arg;
 			return E.right({ kappa, param });
 		})
