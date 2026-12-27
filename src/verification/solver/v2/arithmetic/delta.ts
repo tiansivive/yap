@@ -2,7 +2,7 @@
 // the non-strict bound `x >= c + δ`, so strict constraints use the same comparisons as closed bounds.
 // https://github.com/tiansivive/z-yap/blob/main/zettels/arithmetic-theory.md
 
-import { Rational } from "./rational";
+import { Rational } from "../../rational";
 
 export const Delta = {
 	zero: { real: Rational.zero, delta: Rational.zero } satisfies Delta,

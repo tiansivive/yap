@@ -10,6 +10,35 @@ describe("Rational", () => {
 		expect(Rational.of(3n, -5n)).toEqual({ num: -3n, den: 5n });
 	});
 
+	it.each([
+		["9007199254740993.25", 36028797018963973n, 4n, "9007199254740993.25"],
+		["-1.25e-3", -1n, 800n, "-0.00125"],
+		["+2.50E+2", 250n, 1n, "250"],
+		["-.50", -1n, 2n, "-0.5"],
+		["-0.00", 0n, 1n, "0"],
+	] as const)("reads %s exactly and writes its canonical decimal", (literal, num, den, decimal) => {
+		expect(Rational.parse(literal)).toEqual({ num, den });
+		expect(Rational.decimal({ num, den })).toBe(decimal);
+	});
+
+	it("reads numbers displayed in exponent notation", () => {
+		expect(Rational.from(1.25e-7)).toEqual({ num: 1n, den: 8000000n });
+		expect(Rational.from(1e21)).toEqual({ num: 10n ** 21n, den: 1n });
+	});
+
+	it.each(["", "+", ".", "e10", "1/2", "1e-", "1.2.3", " 1", "NaN", "Infinity", "1e999999999", "1e-999999999"])(
+		"leaves unsupported literal %j unresolved",
+		text => {
+			expect(Rational.parse(text)).toBeUndefined();
+		},
+	);
+
+	it("keeps recurring decimals in fractional form for traces", () => {
+		const value = Rational.of(1n, 6n);
+		expect(Rational.decimal(value)).toBeUndefined();
+		expect(Rational.toString(value)).toBe("1/6");
+	});
+
 	it("adds rationals", () => {
 		expect(Rational.add(Rational.of(1n, 3n), Rational.of(1n, 6n))).toEqual(Rational.of(1n, 2n));
 	});

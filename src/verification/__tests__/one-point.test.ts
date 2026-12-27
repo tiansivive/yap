@@ -8,6 +8,15 @@ const witness = { name: "y", sort: Build.Int };
 const scope = { binders: [outer, witness], assumptions: [] };
 
 describe("One-point simplification", () => {
+	it("preserves decimal equality when a real witness becomes concrete", () => {
+		const real = (value: string) => Build.num(value, Build.Real);
+		const v = Build.var_("v", Build.Real);
+		const binders = [{ name: "v", sort: Build.Real }];
+		const guards = [{ formula: eq(v, real("0.2")) }];
+		const goal = eq(Build.arith("+", v, real("0.1"), Build.Real), real("0.3"), "decimal");
+		expect(simplify({ binders, assumptions: [], guards, goal })).toEqual({ guards: [], goal: Build.true_("decimal") });
+	});
+
 	it("interprets dependent witnesses in binder order under an open predicate", () => {
 		const binders = [outer, { name: "a", sort: Build.Int }, { name: "b", sort: Build.Int }];
 		const guards = [{ formula: eq(mul(a, int(2)), b) }, { formula: eq(a, add(x, int(1))) }];

@@ -7,7 +7,7 @@ import { Substitute } from "../solver/ivl/substitute";
 const { add, eq, gt, int, mul, x, y } = DSL;
 
 describe("Simplifying open IVL", () => {
-	it.each([true, false])("reduces the argument of an open predicate with Build.simplify = %s", enabled => {
+	it.sequential.each([true, false])("reduces the argument of an open predicate with Build.simplify = %s", enabled => {
 		const initial = Build.simplify;
 		onTestFinished(() => {
 			Build.simplify = initial;
@@ -41,6 +41,20 @@ describe("Simplifying open IVL", () => {
 	it("keeps division by zero and open arithmetic as terms", () => {
 		const input = eq(Build.arith("/", int(1), x, Build.Int), add(x, y));
 		expect(simplify(input, new Map([["x", int(0)]]))).toEqual(eq(Build.arith("/", int(1), int(0), Build.Int), add(int(0), y)));
+	});
+
+	it("keeps a nonterminating quotient and a fractional integer division symbolic", () => {
+		const third = Build.arith("/", Build.num(1, Build.Real), Build.num(3, Build.Real), Build.Real);
+		const half = Build.arith("/", int(1), int(2), Build.Int);
+		const goal = eq(Build.app("f", [third, half], Build.Int), x);
+		expect(simplify(goal, new Map())).toEqual(goal);
+	});
+
+	it("compares decimal literals exactly beyond machine precision", () => {
+		const lower = Build.num("9007199254740992", Build.Int);
+		const upper = Build.num("9007199254740993", Build.Int);
+		expect(eq(lower, upper)).toEqual(DSL.F);
+		expect(gt(upper, lower)).toEqual(DSL.T);
 	});
 
 	it("preserves structural substitution for existing solver clients", () => {

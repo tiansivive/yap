@@ -1,5 +1,5 @@
-// Exact rational arithmetic for v2 simplex computations.
-// LIA = Linear Integer Arithmetic; LRA = Linear Real Arithmetic.
+// IVL simplification and the solver share exact rational arithmetic.
+// IVL = Intermediate Verification Language.
 // https://github.com/tiansivive/z-yap/blob/main/zettels/arithmetic-theory.md
 
 import { match } from "ts-pattern";
@@ -10,6 +10,8 @@ export type Rational = {
 };
 
 const DECIMAL_BASE = 10n;
+// A short exponent can request a power of ten far larger than the literal itself.
+const MAX_EXPONENT = 10_000;
 
 const abs = (n: bigint): bigint => (n < 0n ? -n : n);
 
@@ -32,16 +34,45 @@ export const Rational = {
 			}),
 
 	from: (n: number): Rational => {
-		const s = n.toString();
-		const dot = s.indexOf(".");
-		return match(dot)
-			.with(-1, () => Rational.of(BigInt(n)))
-			.otherwise(index => {
-				const decimals = s.length - index - 1;
-				const den = DECIMAL_BASE ** BigInt(decimals);
-				const num = BigInt(s.replace(".", ""));
-				return Rational.of(num, den);
-			});
+		const value = Rational.parse(n.toString());
+		if (!value) {
+			throw new Error("Rational.from expects a finite number");
+		}
+		return value;
+	},
+
+	parse: (text: string): Rational | undefined => {
+		const parts = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+		if (!parts) {
+			return undefined;
+		}
+		const [, sign, whole, fraction = "", exponent = "0"] = parts;
+		const power = Number(exponent);
+		if ((!whole && !fraction) || Math.abs(power) > MAX_EXPONENT) {
+			return undefined;
+		}
+		const digits = BigInt(`${sign}${whole}${fraction}`);
+		const scale = power - fraction.length;
+		return scale < 0 ? Rational.of(digits, DECIMAL_BASE ** BigInt(-scale)) : Rational.of(digits * DECIMAL_BASE ** BigInt(scale));
+	},
+
+	decimal: (value: Rational): string | undefined => {
+		if (Rational.isInteger(value)) {
+			return value.num.toString();
+		}
+
+		// A terminating decimal has a reduced denominator of the form 2^a · 5^b.
+		// Its bit length bounds both exponents, so one divisibility check suffices.
+		const places = value.den.toString(2).length;
+		const unit = DECIMAL_BASE ** BigInt(places);
+		if (unit % value.den !== 0n) {
+			return undefined;
+		}
+
+		const digits = (abs(value.num) * (unit / value.den)).toString().padStart(places + 1, "0");
+		const sign = Rational.isNegative(value) ? "-" : "";
+		const fraction = digits.slice(-places).replace(/0+$/, "");
+		return `${sign}${digits.slice(0, -places)}.${fraction}`;
 	},
 
 	zero: { num: 0n, den: 1n } satisfies Rational,

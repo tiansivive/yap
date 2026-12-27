@@ -6,6 +6,7 @@
 // https://github.com/tiansivive/z-yap/blob/main/zettels/build-simplify-toggle.md
 
 import { match, P } from "ts-pattern";
+import { Rational } from "../rational";
 import type { IVL } from "./types";
 
 export namespace Build {
@@ -162,24 +163,21 @@ export namespace Build {
 					.otherwise(b => ({ tag: "Exists", binders, body: b, origin }));
 	};
 
-	// Precision boundary: numeric folding compares via float, matching Number(value)
-	// parsing in normalize.ts and Rational.fromNumber in the arithmetic theory.
 	const foldNumericAtom = (op: IVL.AtomOp, left: IVL.Term, right: IVL.Term, origin?: string): IVL.Formula | undefined =>
 		match<readonly [IVL.Term, IVL.Term], IVL.Formula | undefined>([left, right])
 			.with([{ tag: "Num" }, { tag: "Num" }], ([l, r]) => {
-				const ln = parseFloat(l.value);
-				const rn = parseFloat(r.value);
-
-				if (Number.isNaN(ln) || Number.isNaN(rn)) {
+				const a = Rational.parse(l.value);
+				const b = Rational.parse(r.value);
+				if (!a || !b) {
 					return undefined;
 				}
 				const result = match(op)
-					.with("=", () => ln === rn)
-					.with("!=", () => ln !== rn)
-					.with("<", () => ln < rn)
-					.with("<=", () => ln <= rn)
-					.with(">", () => ln > rn)
-					.with(">=", () => ln >= rn)
+					.with("=", () => Rational.eq(a, b))
+					.with("!=", () => !Rational.eq(a, b))
+					.with("<", () => Rational.lt(a, b))
+					.with("<=", () => Rational.leq(a, b))
+					.with(">", () => Rational.gt(a, b))
+					.with(">=", () => Rational.geq(a, b))
 					.exhaustive();
 				return result ? true_(origin) : false_(origin);
 			})
