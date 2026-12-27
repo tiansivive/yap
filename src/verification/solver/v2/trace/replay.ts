@@ -180,11 +180,11 @@ namespace ReplayEUF {
 		const line = (text: string): string => `  ${text}`;
 		return match(event)
 			.with({ tag: "active" }, ({ literal }) => ({ state: prepared.state, lines: [...prepared.lines, line(`active ${literal_(literal, opts.encoding)}`)] }))
-			.with({ tag: "merge" }, { tag: "congruence" }, edge => {
+			.with({ tag: "literal" }, { tag: "congruence" }, edge => {
 				const { a, b } = edge;
 				const classes = merge(prepared.state.classes, a, b);
 				const reason = match(edge)
-					.with({ tag: "merge" }, e => literal_(e.reason, opts.encoding))
+					.with({ tag: "literal" }, ({ literal }) => literal_(literal, opts.encoding))
 					.with({ tag: "congruence" }, ({ children }) => `congruence on ${children.map(p => `${name(opts.arena, p.a)} = ${name(opts.arena, p.b)}`).join(", ")}`)
 					.exhaustive();
 				return {

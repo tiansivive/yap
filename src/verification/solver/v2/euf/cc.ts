@@ -31,7 +31,7 @@ export const CC = {
 		registry: new Map([...state.registry, [literal, equality]]),
 	}),
 
-	merge: (state: CC.State, arena: Arena.State, a: Enode.Id, b: Enode.Id, reason: Literal): CC.Check => merge(state, arena, { tag: "merge", a, b, reason }),
+	merge: (state: CC.State, arena: Arena.State, a: Enode.Id, b: Enode.Id, literal: Literal): CC.Check => merge(state, arena, { tag: "literal", a, b, literal }),
 
 	assert: (state: CC.State, arena: Arena.State, literal: Literal): CC.Check =>
 		match(state.registry.get(literal))
@@ -91,14 +91,14 @@ export const CC = {
 export namespace CC {
 	export type Snapshot = {
 		readonly uf: Map<Enode.Id, UF.Entry>;
-		readonly mergeLog: readonly Merge.Reason[];
+		readonly mergeLog: readonly Merge[];
 		readonly active: ReadonlySet<Literal>;
 	};
 
 	export type State = {
 		readonly uf: Map<Enode.Id, UF.Entry>;
 		readonly parents: Map<Enode.Id, Set<Enode.Id>>;
-		readonly mergeLog: readonly Merge.Reason[];
+		readonly mergeLog: readonly Merge[];
 		readonly registry: Map<Literal, Equality>;
 		readonly active: ReadonlySet<Literal>;
 		readonly conclusions: readonly Propagation[];
@@ -120,16 +120,11 @@ export namespace UF {
 	};
 }
 
-export type Equality = {
-	readonly a: Enode.Id;
-	readonly b: Enode.Id;
-	readonly positive: boolean;
-};
+export type Pair = { readonly a: Enode.Id; readonly b: Enode.Id };
 
-export namespace Merge {
-	export type Pair = { readonly a: Enode.Id; readonly b: Enode.Id };
-	export type Reason = Pair & ({ readonly tag: "merge"; readonly reason: Literal } | { readonly tag: "congruence"; readonly children: readonly Pair[] });
-}
+export type Equality = Pair & { readonly positive: boolean };
+
+export type Merge = Pair & ({ readonly tag: "literal"; readonly literal: Literal } | { readonly tag: "congruence"; readonly children: readonly Pair[] });
 
 export type Propagation = {
 	readonly literals: readonly Literal[];
@@ -139,7 +134,7 @@ export type Propagation = {
 export namespace Event {
 	export type T =
 		| { tag: "active"; literal: Literal }
-		| Merge.Reason
+		| Merge
 		| { tag: "skip"; root: Enode.Id }
 		| { tag: "conflict"; clause: Clause.T }
 		| { tag: "scan"; literal: Literal; equal: boolean };
@@ -175,7 +170,7 @@ export const Events = {
 	},
 };
 
-const merge = (state: CC.State, arena: Arena.State, edge: Merge.Reason): CC.Check => {
+const merge = (state: CC.State, arena: Arena.State, edge: Merge): CC.Check => {
 	const rootA = CC.find(state, edge.a);
 	const rootB = CC.find(state, edge.b);
 
@@ -195,9 +190,9 @@ const merge = (state: CC.State, arena: Arena.State, edge: Merge.Reason): CC.Chec
 			return Parents.pairs(state.parents, choice.winner, choice.loser).reduce<CC.Check>(
 				(acc, pair) =>
 					E.Monad.chain(acc, right =>
-						match(Congruence.reason(right.state, arena, pair.left, pair.right))
+						match(Congruence.derive(right.state, arena, pair))
 							.with(undefined, () => E.right(right))
-							.otherwise(reason => merge(right.state, arena, reason)),
+							.otherwise(derived => merge(right.state, arena, derived)),
 					),
 				E.right({ state: next, propagations: [] }),
 			);
@@ -233,12 +228,12 @@ const Parents = {
 	merge: (parents: Map<Enode.Id, Set<Enode.Id>>, winner: Enode.Id, loser: Enode.Id): Map<Enode.Id, Set<Enode.Id>> =>
 		new Map([...parents, [winner, new Set([...(parents.get(winner) ?? new Set()), ...(parents.get(loser) ?? new Set())])]]),
 
-	pairs: (parents: Map<Enode.Id, Set<Enode.Id>>, winner: Enode.Id, loser: Enode.Id): { left: Enode.Id; right: Enode.Id }[] =>
-		[...(parents.get(winner) ?? new Set())].flatMap(left => [...(parents.get(loser) ?? new Set())].map(right => ({ left, right }))),
+	pairs: (parents: Map<Enode.Id, Set<Enode.Id>>, winner: Enode.Id, loser: Enode.Id): Pair[] =>
+		[...(parents.get(winner) ?? new Set())].flatMap(a => [...(parents.get(loser) ?? new Set())].map(b => ({ a, b }))),
 };
 
 const Congruence = {
-	reason: (state: CC.State, arena: Arena.State, a: Enode.Id, b: Enode.Id): Merge.Reason | undefined =>
+	derive: (state: CC.State, arena: Arena.State, { a, b }: Pair): Merge | undefined =>
 		match({ left: arena.nodes.get(a), right: arena.nodes.get(b) })
 			.with(
 				{ left: P.nonNullable, right: P.nonNullable },
@@ -259,7 +254,7 @@ const Congruence = {
 
 /* Each successful merge joins two trees. The unique path between equal terms is their proof. */
 const Proof = {
-	explain: (log: readonly Merge.Reason[], goal: Merge.Pair): Literal[] => {
+	explain: (log: readonly Merge[], goal: Pair): Literal[] => {
 		const path = Proof.paths(log);
 		/* Every child path predates its congruence edge, so one reverse pass expands shared proofs once. */
 		const needed = log.reduceRight(
@@ -269,22 +264,22 @@ const Proof = {
 					.otherwise(() => proof),
 			new Set(path(goal)),
 		);
-		return Unique.literals(log.flatMap(edge => (edge.tag === "merge" && needed.has(edge) ? [edge.reason] : [])));
+		return Unique.literals(log.flatMap(edge => (edge.tag === "literal" && needed.has(edge) ? [edge.literal] : [])));
 	},
 
-	paths: (log: readonly Merge.Reason[]) => {
-		type Step = { from: Enode.Id; to: Enode.Id; edge: Merge.Reason };
+	paths: (log: readonly Merge[]) => {
+		type Step = { from: Enode.Id; to: Enode.Id; edge: Merge };
 		const forest = groupBy((step: Step) => String(step.from))(
 			log.flatMap(edge => [
 				{ from: edge.a, to: edge.b, edge },
 				{ from: edge.b, to: edge.a, edge },
 			]),
 		);
-		const visit = (a: Enode.Id, b: Enode.Id, incoming?: Merge.Reason): Merge.Reason[] | undefined => {
+		const visit = (a: Enode.Id, b: Enode.Id, incoming?: Merge): Merge[] | undefined => {
 			if (a === b) {
 				return [];
 			}
-			return forest[a]?.reduce<Merge.Reason[] | undefined>((found, { to, edge }) => {
+			return forest[a]?.reduce<Merge[] | undefined>((found, { to, edge }) => {
 				if (found || edge === incoming) {
 					return found;
 				}
@@ -292,7 +287,7 @@ const Proof = {
 				return rest && [edge, ...rest];
 			}, undefined);
 		};
-		return ({ a, b }: Merge.Pair) => {
+		return ({ a, b }: Pair) => {
 			const path = visit(a, b);
 
 			if (!path) {
