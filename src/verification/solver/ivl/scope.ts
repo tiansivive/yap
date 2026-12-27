@@ -6,7 +6,7 @@ import { match } from "ts-pattern";
 import { Patterns } from "./patterns";
 import type { IVL } from "./types";
 
-export function scoped(accepts: (variable: IVL.Binder) => boolean) {
+export function scoped(accepts: (variable: IVL.Binder) => boolean, predicates: "concrete" | "open" = "concrete") {
 	return { formula, term };
 
 	function formula(input: IVL.Formula): boolean {
@@ -28,7 +28,8 @@ export function scoped(accepts: (variable: IVL.Binder) => boolean) {
 			.with(Patterns.Term.App, ({ head, args }) => term(head) && args.every(term))
 			.with(Patterns.Term.Arith, ({ args }) => args.every(term))
 			.with(Patterns.Term.Num, Patterns.Term.Str, Patterns.Term.Bool, Patterns.Term.Const, () => true)
-			.with(Patterns.Term.Hole, Patterns.Term.Row, () => false)
+			.with(Patterns.Term.Hole, ({ arg }) => predicates === "open" && term(arg))
+			.with(Patterns.Term.Row, () => false)
 			.exhaustive();
 	}
 }

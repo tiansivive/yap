@@ -3,15 +3,66 @@
 // https://github.com/tiansivive/z-yap/blob/main/zettels/refinement-inference.md
 
 import * as Eff from "@yap/utils/effects";
-import { match } from "ts-pattern";
+import * as O from "fp-ts/Option";
+import * as RA from "fp-ts/ReadonlyArray";
+import * as RM from "fp-ts/ReadonlyMap";
+import * as S from "fp-ts/string";
+import { isEqual } from "lodash";
+import { match, P } from "ts-pattern";
 import * as Arithmetic from "./arithmetic";
 import { Build } from "./build";
 import { Patterns } from "./patterns";
+import { boundBy, distinct, sameBinder, scoped } from "./scope";
 import type { IVL } from "./types";
 
 type Bindings = ReadonlyMap<string, IVL.Term>;
 const env = Eff.reader<Bindings, "IVL.Env">("IVL.Env");
 type Simplification<A> = Eff.Eff<Eff.Actions<typeof env>, A>;
+type Scope = { binders: readonly IVL.Binder[]; assumptions: readonly { param: IVL.Binder }[] };
+const Equality = { ...Patterns.Formula.Atom, op: "=" } as const;
+
+export function* implication({ binders, assumptions, guards, goal }: Scope & IVL.Implication) {
+	// An opaque row or quantifier could hide a use of a witness after its equality disappears.
+	const scope = scoped(boundBy(binders), "open");
+	if (!distinct(binders) || !scope.formula(goal) || !guards.every(g => scope.formula(g.formula))) {
+		return { guards, goal };
+	}
+	return yield* under(RM.empty, () => visit(0, guards));
+
+	function* visit(index: number, premises: readonly IVL.Guard[]): Simplification<IVL.Implication> {
+		const binder = binders[index];
+		if (!binder || !premises.length) {
+			return { guards: yield* Eff.traverse(premises, simplifyGuard), goal: yield* formula(goal) };
+		}
+		if (binder.level !== undefined || assumptions.some(({ param }) => sameBinder(param, binder))) {
+			return yield* visit(index + 1, premises);
+		}
+		const point = O.toUndefined(definition(binder, binders.slice(0, index), premises));
+		if (!point) {
+			return yield* visit(index + 1, premises);
+		}
+
+		const value = yield* term(point.rhs);
+		const remaining = premises.toSpliced(premises.indexOf(point.guard), 1);
+		return yield* env.local(RM.upsertAt(S.Eq)(binder.name, value), visit(index + 1, remaining));
+	}
+}
+
+function definition(binder: IVL.Binder, earlier: readonly IVL.Binder[], guards: readonly IVL.Guard[]) {
+	const witness = { ...Patterns.Term.Var, name: binder.name };
+	const outer = scoped(boundBy(earlier), "open");
+	return RA.findFirstMap((guard: IVL.Guard) => {
+		const rhs = match(guard.formula)
+			.with({ ...Equality, args: [witness, P._] }, ({ args }) => args[1])
+			.with({ ...Equality, args: [P._, witness] }, ({ args }) => args[0])
+			.otherwise(() => undefined);
+		return rhs && isEqual(binder.sort, Build.sortOf(rhs)) && outer.term(rhs) ? O.some({ guard, rhs }) : O.none;
+	})(guards);
+}
+
+function* simplifyGuard(guard: IVL.Guard) {
+	return { ...guard, formula: yield* formula(guard.formula) };
+}
 
 export const { formula, term } = traversal("simplify");
 
