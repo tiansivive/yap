@@ -1,4 +1,5 @@
 import assert from "node:assert";
+import { isMatching } from "ts-pattern";
 import { describe, expect, it } from "vitest";
 import * as NF from "@yap/elaboration/normalization";
 import * as Metas from "@yap/elaboration/shared/metas";
@@ -7,9 +8,10 @@ import * as Eff from "@yap/utils/effects";
 import { elaborateModule } from "../../elaboration/__tests__/module";
 import { hypotheses, run, VC } from "../V2/effects";
 import { VerificationServiceV2 } from "../V2/service";
+import * as Horn from "../horn";
 import { Build, DSL } from "../solver/ivl";
 import { Validity } from "../validity";
-import { solve } from "./constraints";
+import { simplify, solve } from "./constraints";
 
 const source = String.raw`
 foreign Fetch: Effect String Num;
@@ -45,17 +47,30 @@ describe("Deferred verification constraints", () => {
 		expect(constraints).toEqual([]);
 	});
 
+	it("resolves the literal argument of withConfig and keeps the independent state obligation", () => {
+		const { constraints } = verify("withConfig");
+		const calls = constraints.filter(c => isMatching(Horn.Positive, c.goal));
+		expect(calls).toHaveLength(2);
+		const [state, key] = calls;
+		assert(isMatching(Horn.Assumed, state.goal) && isMatching(Horn.Assumed, key.goal));
+		const [hole] = key.goal.args;
+		expect(state.goal.args[0].arg.sort).toEqual(Build.uninterpreted("State"));
+		expect(state.goal.args[0].kappa).not.toBe(hole.kappa);
+		expect(simplify(state)).toEqual({ guards: [], goal: state.goal });
+		expect(key.guards).toEqual([{ formula: DSL.eq(hole.arg, Build.str("config")) }]);
+		expect(simplify(key)).toEqual({
+			guards: [],
+			goal: DSL.eq(Build.hole(hole.kappa, Build.str("config")), Build.bool(true)),
+		});
+	});
+
 	it.each([
 		["relay", "unknown", "valid"],
 		["localRelay", "unknown", "valid"],
 		["declared", "invalid", "invalid"],
 		["withConfig", "unknown", "unknown"],
 	] as const)("checks %s with its scoped assignment", (name, before, after) => {
-		const declaration = elaborateModule(source).declarations.find(d => d.name === name);
-		assert(declaration?.elaborated, declaration?.error);
-		const { tm, ty, ctx, registry } = declaration.elaborated;
-		const { answer, constraints } = VerificationServiceV2().letdec(name, tm, ty, ctx, registry);
-		assert(!Eff.failed(answer));
+		const { answer, constraints } = verify(name);
 		const assignment = solve(constraints);
 		expect(Validity.check(answer.vc).tag).toBe(before);
 		expect(Validity.check(answer.vc, assignment).tag).toBe(after);
@@ -91,3 +106,12 @@ describe("Deferred verification constraints", () => {
 		expect(assignment.size).toBe(2);
 	});
 });
+
+function verify(name: string) {
+	const declaration = elaborateModule(source).declarations.find(d => d.name === name);
+	assert(declaration?.elaborated, declaration?.error);
+	const { tm, ty, ctx, registry } = declaration.elaborated;
+	const { answer, constraints } = VerificationServiceV2().letdec(name, tm, ty, ctx, registry);
+	assert(!Eff.failed(answer));
+	return { answer, constraints };
+}
