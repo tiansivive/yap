@@ -2,6 +2,8 @@
 // IVL = Intermediate Verification Language.
 // https://github.com/tiansivive/z-yap/blob/main/zettels/arithmetic-theory.md
 
+import { tailRec } from "fp-ts/ChainRec";
+import * as E from "fp-ts/Either";
 import { match } from "ts-pattern";
 
 export type Rational = {
@@ -15,11 +17,7 @@ const MAX_EXPONENT = 10_000;
 
 const abs = (n: bigint): bigint => (n < 0n ? -n : n);
 
-const gcd = (a: bigint, b: bigint): bigint => {
-	const aa = abs(a);
-	const bb = abs(b);
-	return bb === 0n ? aa : gcd(bb, aa % bb);
-};
+const gcd = (a: bigint, b: bigint): bigint => tailRec<[bigint, bigint], bigint>([abs(a), abs(b)], ([x, y]) => (y === 0n ? E.right(x) : E.left([y, x % y])));
 
 export const Rational = {
 	of: (num: bigint, den: bigint = 1n): Rational =>
@@ -29,7 +27,7 @@ export const Rational = {
 			})
 			.otherwise(d => {
 				const sign = d < 0n ? -1n : 1n;
-				const g = gcd(abs(num), abs(d));
+				const g = gcd(num, d);
 				return { num: (sign * num) / g, den: (sign * d) / g };
 			}),
 

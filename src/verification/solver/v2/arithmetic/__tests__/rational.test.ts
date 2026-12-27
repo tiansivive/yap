@@ -26,6 +26,12 @@ describe("Rational", () => {
 		expect(Rational.from(1e21)).toEqual({ num: 10n ** 21n, den: 1n });
 	});
 
+	it("reads the exact decimal produced by repeated squaring", () => {
+		const numerator = 9123456789012347n ** 512n;
+		const digits = numerator.toString().padStart(8192, "0");
+		expect(Rational.parse(`0.${digits}`)).toEqual({ num: numerator, den: 10n ** 8192n });
+	});
+
 	it.each(["", "+", ".", "e10", "1/2", "1e-", "1.2.3", " 1", "NaN", "Infinity", "1e999999999", "1e-999999999"])(
 		"leaves unsupported literal %j unresolved",
 		text => {
