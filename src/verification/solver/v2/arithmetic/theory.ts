@@ -7,9 +7,10 @@ import type { Either } from "fp-ts/lib/Either";
 import { match, P } from "ts-pattern";
 import type { IVL } from "../../ivl/types";
 import type { Conflict, Literal } from "../cdcl";
-import type * as Encoding from "../encoding";
+import * as Encoding from "../encoding";
 import { Bounds } from "./bounds";
 import { type Constraint, Normalize } from "./normalize";
+import { Rational } from "./rational";
 import type { Event as ArithmeticEvent } from "./simplex";
 import { Simplex, type Tableau } from "./simplex";
 
@@ -45,6 +46,25 @@ export const State = {
 			state: { ...state, tableau },
 			propagations: [],
 		})),
+
+	split: (state: State, encoding: Encoding.State, literal: Literal): Encoding.State => {
+		if (state.constraints.get(literal)?.constraint.tag !== "neq") {
+			return encoding;
+		}
+		/* The opposite polarity registers the equality bounds for the same variable or slack row. */
+		const point = state.bounds.get(-literal)?.[0];
+		const atom = encoding.atoms.get(Math.abs(literal));
+		if (!point || !atom) {
+			throw new Error(`Missing arithmetic registration for literal ${literal}`);
+		}
+		const value = Simplex.value(state.tableau, point.variable);
+		if (!Rational.eq(value.real, point.value) || !Rational.isZero(value.delta)) {
+			return encoding;
+		}
+		const lt = Encoding.CNF.atom(encoding, "<", atom.args);
+		const gt = Encoding.CNF.atom(lt.state, ">", atom.args);
+		return Encoding.CNF.clause(gt.state, [-literal, lt.literal, gt.literal], "arith:disequality");
+	},
 
 	push: (state: State): State => ({
 		...state,

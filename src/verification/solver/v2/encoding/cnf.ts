@@ -54,7 +54,7 @@ namespace Tseitin {
 			.with({ tag: "Exists" }, () => Proxy.quantified(state, "exists"))
 			.exhaustive();
 
-	namespace Atom {
+	export namespace Atom {
 		export const encode = (state: State, op: IVL.AtomOp, args: [IVL.Term, IVL.Term]): Result =>
 			match(state.keyIndex.get(Keys.atom(op, args)))
 				.with(P.number, literal => ({ literal, state }))
@@ -109,7 +109,7 @@ namespace Tseitin {
 			{ literals: [], state },
 		);
 
-	namespace Clause {
+	export namespace Clause {
 		export const add = (state: State, literals: CDCL.Literal[], origin: string): State => ({
 			...state,
 			clauses: [...state.clauses, { literals: [...literals], origin }],
@@ -141,3 +141,6 @@ namespace Tseitin {
 
 	const strip = ({ clauses, keyIndex, atoms, proxies, nextVar }: State): Enc.State => ({ clauses, keyIndex, atoms, proxies, nextVar });
 }
+
+export const atom = Tseitin.Atom.encode;
+export const clause = Tseitin.Clause.add;

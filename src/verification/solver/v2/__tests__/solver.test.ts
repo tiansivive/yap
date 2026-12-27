@@ -30,8 +30,33 @@ describe("v2 solver API", () => {
 			},
 			{ name: "x = 1, not (x > 0)", formula: DSL.and(DSL.eq(x, n(1)), DSL.not(DSL.gt(x, n(0)))), expected: "unsat" },
 			{ name: "x = 1, not (x <= 1)", formula: DSL.and(DSL.eq(x, n(1)), DSL.not(DSL.lte(x, n(1)))), expected: "unsat" },
+			{ name: "x = 5, x + 1 != 6", formula: DSL.and(DSL.eq(x, n(5)), DSL.neq(plus(x, n(1)), n(6))), expected: "unsat" },
+			{ name: "x = 5, not (x + 1 = 6)", formula: DSL.and(DSL.eq(x, n(5)), DSL.not(DSL.eq(plus(x, n(1)), n(6)))), expected: "unsat" },
+			{ name: "x = 2, y = 3, x + y != 5", formula: DSL.and(DSL.eq(x, n(2)), DSL.eq(y, n(3)), DSL.neq(plus(x, y), n(5))), expected: "unsat" },
+			{ name: "x <= 0, x != 0", formula: DSL.and(DSL.lte(x, n(0)), DSL.neq(x, n(0))), expected: "sat" },
+			{
+				name: "x = f(1), x != f(2)",
+				formula: DSL.and(DSL.eq(x, Build.app("f", [n(1)], Build.Real)), DSL.neq(x, Build.app("f", [n(2)], Build.Real))),
+				expected: "sat",
+			},
 		] as const)("returns $expected for $name", ({ formula, expected }) => {
 			expect(Solver.check(formula).tag).toBe(expected);
+		});
+
+		it("splits only when the candidate hits the excluded value", () => {
+			const different = DSL.neq(x, n(0));
+			const strict = Solver.run(DSL.and(DSL.gt(x, n(0)), different));
+			const closed = Solver.run(DSL.and(DSL.gte(x, n(0)), different));
+			expect(strict.clauses.filter(c => c.origin === "arith:disequality")).toHaveLength(0);
+			expect(closed.clauses.filter(c => c.origin === "arith:disequality")).toHaveLength(1);
+			expect(closed.result.tag).toBe("sat");
+		});
+
+		it("allows equality after backtracking over a disequality split", () => {
+			const fixed = DSL.eq(x, n(5));
+			const check = Solver.run(DSL.and(fixed, DSL.or(DSL.neq(plus(x, n(1)), n(6)), fixed)));
+			expect(check.steps.some(step => step.tag === "backjump")).toBe(true);
+			expect(check.result.tag).toBe("sat");
 		});
 	});
 

@@ -7,6 +7,7 @@ import { pipe } from "fp-ts/function";
 import { match } from "ts-pattern";
 import type { IVL } from "../../ivl/types";
 import type * as Encoding from "../encoding";
+import * as Key from "../encoding/keys";
 import { Rational } from "./rational";
 
 const Patterns = {
@@ -14,7 +15,6 @@ const Patterns = {
 		Num: { tag: "Num" } as const,
 		Var: { tag: "Var" } as const,
 		Const: { tag: "Const" } as const,
-		App: { tag: "App" } as const,
 		Arith: { tag: "Arith" } as const,
 	},
 	Sort: {
@@ -175,13 +175,4 @@ const Option = {
 
 	triple: <A, B, C>(a: O.Option<A>, b: O.Option<B>, c: O.Option<C>): O.Option<readonly [A, B, C]> =>
 		O.Monad.chain(Option.pair(a, b), ([av, bv]) => O.Functor.map(c, cv => [av, bv, cv] as const)),
-};
-
-const Key = {
-	term: (term: IVL.Term): string =>
-		match(term)
-			.with(Patterns.Term.Var, ({ name }) => name)
-			.with(Patterns.Term.Const, ({ name }) => name)
-			.with(Patterns.Term.App, ({ head, args }) => `${Key.term(head)}(${args.map(Key.term).join(",")})`)
-			.otherwise(t => `?${t.tag}`),
 };
