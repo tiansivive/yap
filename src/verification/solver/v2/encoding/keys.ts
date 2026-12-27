@@ -3,10 +3,13 @@
 // https://github.com/tiansivive/z-yap/blob/main/zettels/tseitin-cnf.md
 
 import { match } from "ts-pattern";
+import { Build } from "../../ivl/build";
 import type { IVL } from "../../ivl/types";
 import { Patterns } from "../../ivl/patterns";
 
-export const atom = (op: IVL.AtomOp, args: [IVL.Term, IVL.Term]): string => `(${op} ${term(args[0])} ${term(args[1])})`;
+export const atom = (op: IVL.AtomOp, args: [IVL.Term, IVL.Term]): string => `(${op} ${typed(args[0])} ${typed(args[1])})`;
+
+export const typed = (value: IVL.Term): string => `${Build.sortOf(value).tag}:${term(value)}`;
 
 export const term = (value: IVL.Term): string =>
 	match(value)

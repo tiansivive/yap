@@ -62,7 +62,7 @@ const trace = (formula: IVL.Formula, assignment?: Horn.Assignment): Core.Solver<
 		// TODO: Report open predicates through the solver error effect when formula preparation becomes effectful.
 		try {
 			const prepared = Formulas.run(formula, assignment);
-			const encoding = CNF.encode(prepared.propositional);
+			const encoding = Theory.combine(CNF.encode(prepared.propositional));
 			const quantifiers = prepared.quantifiers.flatMap(Quantifier.extract);
 			yield* Core.State.modify(s => ({ ...s, encoding, quantifiers: Quantifier.State.from(quantifiers) }));
 			return yield* loop(encoding.clauses);

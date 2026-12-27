@@ -5,9 +5,9 @@
 import * as Core from "../core";
 
 export const State = {
-	initial: (clauses: Clause.T[]): State => ({
+	initial: (clauses: Clause.T[], atoms: Iterable<Variable>): State => ({
 		trail: [],
-		assignments: new Map(variables(clauses).map(v => [v, "unassigned" as const])),
+		assignments: new Map([...variables(clauses), ...atoms].map(v => [v, "unassigned" as const])),
 		level: 0,
 		clauses: { ...Clause.empty, base: clauses },
 	}),

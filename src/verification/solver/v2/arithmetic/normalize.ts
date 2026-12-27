@@ -5,23 +5,12 @@
 import * as O from "fp-ts/Option";
 import { pipe } from "fp-ts/function";
 import { match } from "ts-pattern";
+import { Build } from "../../ivl/build";
+import { Patterns } from "../../ivl/patterns";
 import type { IVL } from "../../ivl/types";
 import type * as Encoding from "../encoding";
 import * as Key from "../encoding/keys";
 import { Rational } from "./rational";
-
-const Patterns = {
-	Term: {
-		Num: { tag: "Num" } as const,
-		Var: { tag: "Var" } as const,
-		Const: { tag: "Const" } as const,
-		Arith: { tag: "Arith" } as const,
-	},
-	Sort: {
-		Int: { tag: "Int" } as const,
-		Real: { tag: "Real" } as const,
-	},
-} as const;
 
 export const Normalize = {
 	atom: (atom: Encoding.Atom.T): Normalize.Result =>
@@ -160,13 +149,8 @@ const Coefficients = {
 
 const Sort = {
 	num: (term: IVL.Term): O.Option<IVL.NumSort> =>
-		match(term)
-			.with(Patterns.Term.Num, ({ sort }) => O.some(sort))
-			.with(Patterns.Term.Arith, ({ sort }) => O.some(sort))
-			.with({ tag: "Var", sort: Patterns.Sort.Int }, ({ sort }) => O.some(sort))
-			.with({ tag: "Var", sort: Patterns.Sort.Real }, ({ sort }) => O.some(sort))
-			.with({ tag: "Const", sort: Patterns.Sort.Int }, ({ sort }) => O.some(sort))
-			.with({ tag: "Const", sort: Patterns.Sort.Real }, ({ sort }) => O.some(sort))
+		match(Build.sortOf(term))
+			.with(Patterns.Sort.Int, Patterns.Sort.Real, sort => O.some(sort))
 			.otherwise(() => O.none),
 };
 

@@ -7,6 +7,10 @@ exports[`v2 trace presentation > replay snapshots > EUF congruence contradiction
 === Variables ===
   p1: = x y
   p2: != (f x) (f y)
+  p4: = x (f x)
+  p5: = (f y) x
+  p6: = y (f x)
+  p7: = y (f y)
   proxy p3: and p1 p2
 
 === Registry ===
@@ -14,6 +18,14 @@ exports[`v2 trace presentation > replay snapshots > EUF congruence contradiction
   ~(= x y): euf != x y; arithmetic not =
   (!= (f x) (f y)): euf != (f x) (f y); arithmetic !=
   ~(!= (f x) (f y)): euf = (f x) (f y); arithmetic not !=
+  (= x (f x)): euf = x (f x); arithmetic =
+  ~(= x (f x)): euf != x (f x); arithmetic not =
+  (= (f y) x): euf = (f y) x; arithmetic =
+  ~(= (f y) x): euf != (f y) x; arithmetic not =
+  (= y (f x)): euf = y (f x); arithmetic =
+  ~(= y (f x)): euf != y (f x); arithmetic not =
+  (= y (f y)): euf = y (f y); arithmetic =
+  ~(= y (f y)): euf != y (f y); arithmetic not =
 
 === Trace ===
 [clauses]
@@ -45,7 +57,7 @@ exports[`v2 trace presentation > replay snapshots > EUF congruence contradiction
   active (= x y)
   merge x = y    reason: (= x y)
   classes: {x, y}  {f}  {apply(f, x)}  {apply(f, y)}
-  merge apply(f, x) = apply(f, y)    reason: (= x y)
+  merge apply(f, x) = apply(f, y)    reason: congruence on x = y
   classes: {x, y}  {f}  {apply(f, x), apply(f, y)}
   assert $slack((= x y)) >= 0 -> $slack((= x y)) in [0, inf]
   assert $slack((= x y)) <= 0 -> $slack((= x y)) in [0, 0]
@@ -280,6 +292,8 @@ exports[`v2 trace presentation > replay snapshots > quantifier UNSAT 1`] = `
   active (= (f a) 1)
   merge apply(f, a) = 1    reason: (= (f a) 1)
   classes: {f}  {a}  {apply(f, a), 1}
+  assert (f a) >= 1 -> (f a) in [1, inf]
+  assert (f a) <= 1 -> (f a) in [1, 1]
 
 [theory] all check: ok
   feasible
@@ -302,6 +316,8 @@ exports[`v2 trace presentation > replay snapshots > quantifier UNSAT 1`] = `
   active (= (f a) 1)
   merge apply(f, a) = 1    reason: (= (f a) 1)
   classes: {f}  {a}  {apply(f, a), 1}
+  assert (f a) >= 1 -> (f a) in [1, 1]
+  assert (f a) <= 1 -> (f a) in [1, 1]
 
 [conflict] #1: ~(= (f a) 1) (quantifier:forall_f_neq_1:gen0) -- all literals false
 

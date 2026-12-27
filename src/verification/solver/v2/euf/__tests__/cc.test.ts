@@ -39,6 +39,45 @@ describe("EUF congruence closure", () => {
 		expect(EUF.CC.explain(merged, f.fx, f.fy)).toEqual([EQ_XY]);
 	});
 
+	it("explains nested congruence with the callee and argument equalities", () => {
+		const f = fixture();
+		const fx = Build.app("f", [DSL.x], Build.Int);
+		const gy = Build.app("g", [DSL.y], Build.Int);
+		const heads = EUF.Intern.pair(f.arena, fx.head, gy.head);
+		const { state: arena, left, right } = EUF.Intern.pair(heads.state, Build.app("h", [fx, fx], Build.Int), Build.app("h", [gy, gy], Build.Int));
+		const eqFG = -4;
+		const disequality = 5;
+		const callees = EUF.CC.register(EUF.CC.init(arena), eqFG, { a: heads.left, b: heads.right, positive: true });
+		const unrelated = EUF.CC.register(callees, EQ_AB, { a: f.a, b: f.b, positive: true });
+		const args = EUF.CC.register(unrelated, EQ_XY, { a: f.x, b: f.y, positive: true });
+		const initial = EUF.CC.register(args, disequality, { a: left, b: right, positive: false });
+		const replay = (literals: readonly number[]) => literals.reduce((s, l) => conflictValue(EUF.CC.assert(s, arena, l)).state, initial);
+
+		const merged = replay([eqFG, EQ_AB, EQ_XY]);
+		const reasons = EUF.CC.explain(merged, left, right);
+		expect(reasons).toEqual([eqFG, EQ_XY]);
+		const proof = replay(reasons);
+		expect(EUF.CC.find(proof, left)).toBe(EUF.CC.find(proof, right));
+		expect(conflictOf(EUF.CC.assert(merged, arena, disequality)).clause.literals).toEqual([-eqFG, -EQ_XY, -disequality]);
+	});
+
+	it("follows the equality path on the current branch after backtracking", () => {
+		const f = fixture();
+		const { merge, init, explain, push, pop } = EUF.CC;
+		const eqAX = 4;
+		const eqYA = 5;
+		const ax = conflictValue(merge(init(f.arena), f.arena, f.a, f.x, eqAX)).state;
+		const base = conflictValue(merge(ax, f.arena, f.a, f.b, EQ_AB)).state;
+		const viaA = conflictValue(merge(push(base), f.arena, f.y, f.a, eqYA)).state;
+		expect(explain(viaA, f.fy, f.fx)).toEqual([eqAX, eqYA]);
+		expect(explain(viaA, f.x, f.x)).toEqual([]);
+
+		const restored = pop(viaA);
+		expect(explain(restored, f.fx, f.fy)).toEqual([]);
+		const direct = conflictValue(merge(restored, f.arena, f.x, f.y, EQ_XY)).state;
+		expect(explain(direct, f.fx, f.fy)).toEqual([EQ_XY]);
+	});
+
 	it("reports conflict for asserted disequality in one class", () => {
 		const f = fixture();
 		const initial = EUF.CC.init(f.arena);

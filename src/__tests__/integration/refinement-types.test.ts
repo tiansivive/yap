@@ -35,6 +35,19 @@ describe("Language Tour — Refinement Types", () => {
 		expect(Verdict.validity(result, "missing")).toBe("invalid");
 	});
 
+	test("checks arithmetic in an inferred effect identity at the call site", () => {
+		const result = runScript(String.raw`
+			foreign Bounded: Num -> Effect Unit Num;
+			let f = \n -> suspend @(Bounded (n + 1)) !;
+
+			let good: (s |- u: Unit [| \v -> live s (Bounded 6) |]) -> Num = \u -> f 5;
+			let bad: (s |- u: Unit [| \v -> live s (Bounded 7) |]) -> Num = \u -> f 5;
+		`);
+		expect(Verdict.validity(result, "f")).toBe("valid");
+		expect(Verdict.validity(result, "good")).toBe("valid");
+		expect(Verdict.validity(result, "bad")).toBe("invalid");
+	});
+
 	test("basic refinements", async () => {
 		const result = runScript(`
 let Nat: Type = Num [| \\n -> n >= 0 |];
