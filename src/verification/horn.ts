@@ -19,9 +19,11 @@ export const Assumed = { ...Positive, args: [{ ...Patterns.Term.Hole, arg: Patte
 const Alias = { tag: "Atom", op: "=", args: [Patterns.Term.Var, Patterns.Term.Var] } as const;
 
 export function* solve(constraints: readonly Constraint[]): Eff.Eff<never, Assignment> {
-	const uses = yield* Eff.traverse(constraints, requirements);
-	const groups = pipe(uses, O.sequenceArray, O.getOrElse(RA.zero<Use[]>), RA.flatten, fp.groupBy<Use>("kappa"), Object.values);
-	const entries = yield* Eff.traverse(groups, combine);
+	const [entries] = yield* Eff.with([Simplify.env.handlers(RM.empty)], function* () {
+		const uses = yield* Eff.traverse(constraints, requirements);
+		const groups = pipe(uses, O.sequenceArray, O.getOrElse(RA.zero<Use[]>), RA.flatten, fp.groupBy<Use>("kappa"), Object.values);
+		return yield* Eff.traverse(groups, combine);
+	});
 	return new Map(entries.flat());
 }
 
@@ -134,7 +136,7 @@ function absent(name: string) {
 	return concrete(v => v.name !== name).formula;
 }
 
-function* combine(uses: Use[]): Eff.Eff<never, [IVL.Kappa, Predicate][]> {
+function* combine(uses: Use[]) {
 	const definitions = uses.filter(u => isMatching({ tag: "Definition" }, u)).map(d => d.predicate);
 	if (!definitions.length || uses.some(isMatching({ tag: "Open" }))) {
 		return [];
@@ -145,11 +147,11 @@ function* combine(uses: Use[]): Eff.Eff<never, [IVL.Kappa, Predicate][]> {
 	}
 	const arg = Build.var_(param.name, param.sort);
 	const requirements = definitions.filter(d => !isMatching(Patterns.Formula.True, d.body));
-	const bodies = yield* Eff.traverse(requirements, d => Simplify.under(RM.singleton(d.param.name, arg), Simplify.formula(d.body)));
+	const bodies = yield* Eff.traverse(requirements, d => Simplify.env.local(() => RM.singleton(d.param.name, arg), Simplify.formula(d.body)));
 	if (!bodies.length && uses.some(isMatching({ tag: "Goal" }))) {
 		return [];
 	}
 	const body = bodies.length === 1 ? bodies[0] : Build.and(...bodies);
 	const captures = new Map(requirements.flatMap(d => [...d.captures]));
-	return [[uses[0].kappa, { param, body, captures }]];
+	return [[uses[0].kappa, { param, body, captures }] as const];
 }

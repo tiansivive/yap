@@ -21,6 +21,16 @@ describe("Solving emitted Horn constraints", () => {
 		},
 	);
 
+	it("scopes a witness definition to its clause when the next clause reuses its name", () => {
+		const assignment = solve([
+			{ bindings: [witness("x"), witness("y")], assumptions: [assume(1, "x")], guards: [{ formula: eq(y, x) }], goal: gt(y, int(0)) },
+			{ bindings: [witness("y")], assumptions: [assume(2, "y")], guards: [], goal: lt(y, int(5)) },
+		]);
+
+		expect(assignment.get(1)?.body).toEqual(gt(x, int(0)));
+		expect(assignment.get(2)?.body).toEqual(lt(y, int(5)));
+	});
+
 	it("discharges an assumed predicate through a witness equality", () => {
 		const guards = [{ formula: eq(y, x) }];
 		const scope = { bindings: [witness("x"), witness("y")], assumptions: [assume(1, "x")], guards };

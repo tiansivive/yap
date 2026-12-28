@@ -58,8 +58,7 @@ describe("Simplifying open IVL", () => {
 
 	it("reduces arithmetic after looking up a binding", () => {
 		const bindings = new Map([["x", int(5)]]);
-		const sum = Simplify.term(add(x, int(1)));
-		const [result] = Eff.run(() => Simplify.under(bindings, sum), []);
+		const [result] = Eff.run(() => Simplify.term(add(x, int(1))), [Simplify.env.handlers(bindings)]);
 		expect(result).toEqual(int(6));
 	});
 });

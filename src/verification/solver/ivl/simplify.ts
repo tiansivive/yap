@@ -16,7 +16,7 @@ import { type Binding, distinct, open, sameBinder } from "./scope";
 import type { IVL } from "./types";
 
 type Bindings = ReadonlyMap<string, IVL.Term>;
-const env = Eff.reader<Bindings, "IVL.Env">("IVL.Env");
+export const env = Eff.reader<Bindings, "IVL.Env">("IVL.Env");
 type Simplification<A> = Eff.Eff<Eff.Actions<typeof env>, A>;
 
 type Scope = { bindings: readonly Binding[]; assumptions: readonly { param: IVL.Binder }[] };
@@ -27,7 +27,7 @@ export function* implication({ bindings, assumptions, guards, goal }: Scope & IV
 	if (!distinct(bindings) || !scope.formula(goal) || !guards.every(g => scope.formula(g.formula))) {
 		return { guards, goal };
 	}
-	return yield* env.under(RM.empty, visit(0, guards));
+	return yield* visit(0, guards);
 
 	function* visit(index: number, premises: readonly IVL.Guard[]): Simplification<IVL.Implication> {
 		const binding = bindings[index];
@@ -53,11 +53,9 @@ export function* implication({ bindings, assumptions, guards, goal }: Scope & IV
 }
 
 export const Run = {
-	formula: (input: IVL.Formula, bindings: Bindings = RM.empty) => env.run(bindings, formula(input)),
-	terms: (inputs: readonly IVL.Term[]) => env.run(RM.empty, Eff.traverse(inputs, term)),
+	formula: (input: IVL.Formula, bindings: Bindings = RM.empty) => Eff.run(() => formula(input), [env.handlers(bindings)])[0],
+	terms: (inputs: readonly IVL.Term[]) => Eff.run(() => Eff.traverse(inputs, term), [env.handlers(RM.empty)])[0],
 };
-
-export const { under } = env;
 
 function definition(binder: IVL.Binder, earlier: readonly Binding[], guards: readonly IVL.Guard[]) {
 	const equality = { ...Patterns.Formula.Atom, op: "=" } as const;

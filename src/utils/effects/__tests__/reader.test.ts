@@ -6,17 +6,18 @@ const env = Eff.reader<string>();
 
 describe("reader", () => {
 	it("returns the value projected from the initial environment", () => {
-		const length = env.asks(value => value.length);
-		expect(env.run("outer", length)).toBe(5);
+		const [length] = Eff.run(() => env.asks(value => value.length), [env.handlers("outer")]);
+		expect(length).toBe(5);
 	});
 
-	it("restores the surrounding environment after a fresh scope", () => {
+	it("restores the surrounding environment after a local change", () => {
 		function* program() {
-			const inner = yield* env.under("inner", env.ask());
+			const inner = yield* env.local(() => "inner", env.ask());
 			return [inner, yield* env.ask()];
 		}
 
-		expect(env.run("outer", program())).toEqual(["inner", "outer"]);
+		const [result] = Eff.run(program, [env.handlers("outer")]);
+		expect(result).toEqual(["inner", "outer"]);
 	});
 
 	it("forwards reads from another namespace to the enclosing run", () => {
@@ -26,6 +27,7 @@ describe("reader", () => {
 			return [yield* env.ask(), yield* other.ask()];
 		}
 
-		expect(other.run("outer", env.under("inner", program()))).toEqual(["inner", "outer"]);
+		const [[result]] = Eff.run(() => Eff.with([env.handlers("inner")], program), [other.handlers("outer")]);
+		expect(result).toEqual(["inner", "outer"]);
 	});
 });
