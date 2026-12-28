@@ -52,11 +52,26 @@ describe("Solving emitted Horn constraints", () => {
 		expect(solve([{ bindings, assumptions, guards, goal: lt(x, y) }]).size).toBe(0);
 	});
 
-	it("keeps an open predicate in a Boolean guard outside direct inference", () => {
+	it("infers the independent requirement when the Boolean witness is unused", () => {
 		const bindings = [witness("x"), witness("flag", Build.Bool)];
-		const guards = [{ formula: eq(Build.var_("flag", Build.Bool), Build.hole(2, x)) }];
-		const scope = { bindings, assumptions: [assume(1, "x")], guards };
-		expect(solve([{ ...scope, goal: gt(x, int(0)) }]).size).toBe(0);
+		const definition = eq(Build.var_("flag", Build.Bool), Build.hole(2, x));
+		const goal = gt(x, int(0));
+		const assignment = solve([{ bindings, assumptions: [assume(1, "x")], guards: [{ formula: definition }], goal }]);
+
+		expect(assignment.get(1)?.body).toEqual(goal);
+		expect(assignment.has(2)).toBe(false);
+		const vc = Build.forall(
+			bindings.map(b => b.binder),
+			DSL.implies(and(hole(1, x), definition), goal),
+		);
+		expect(Validity.check(vc, assignment).tag).toBe("unknown");
+	});
+
+	it("keeps the requirement open when a remaining premise depends on the predicate", () => {
+		const bindings = [witness("x"), witness("flag", Build.Bool)];
+		const flag = Build.var_("flag", Build.Bool);
+		const guards = [{ formula: eq(flag, Build.hole(2, x)) }, { formula: eq(flag, Build.bool(true)) }];
+		expect(solve([{ bindings, assumptions: [assume(1, "x")], guards, goal: gt(x, int(0)) }]).size).toBe(0);
 	});
 
 	it("accumulates conjuncts and guards under one formal parameter", () => {

@@ -28,6 +28,27 @@ describe("One-point simplification", () => {
 		});
 	});
 
+	it("substitutes an open predicate into the remaining premise and goal", () => {
+		const bindings = [outer, witness("flag", Build.Bool)];
+		const flag = Build.var_("flag", Build.Bool);
+		const predicate = Build.hole(2, x);
+		const guards = [{ formula: eq(Build.hole(3, flag), Build.bool(true)) }, { formula: eq(predicate, flag) }];
+		const goal = eq(Build.hole(4, flag), Build.bool(true));
+
+		expect(simplify({ bindings, assumptions: [], guards, goal })).toEqual({
+			guards: [{ formula: eq(Build.hole(3, predicate), Build.bool(true)) }],
+			goal: eq(Build.hole(4, predicate), Build.bool(true)),
+		});
+	});
+
+	it.each(["flag", "later"])("preserves a definition when the predicate argument refers to %s", name => {
+		const bindings = [witness("flag", Build.Bool), witness("later", Build.Bool)];
+		const flag = Build.var_("flag", Build.Bool);
+		const guards = [{ formula: eq(flag, Build.hole(2, Build.var_(name, Build.Bool))) }];
+		const goal = eq(flag, Build.bool(true));
+		expect(simplify({ bindings, assumptions: [], guards, goal })).toEqual({ guards, goal });
+	});
+
 	it("simplifies earlier guards and retains the second equality and its scope", () => {
 		const guards = [{ formula: gt(y, int(0), "positive"), declaredBy: outer.binder }, { formula: eq(y, x) }, { formula: eq(y, int(1), "branch") }];
 		expect(simplify({ ...scope, guards, goal: gt(y, int(5), "goal") })).toEqual({

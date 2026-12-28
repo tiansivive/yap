@@ -12,7 +12,12 @@ type Reference = Extract<IVL.Term, { tag: "Var" | "Hole" }>;
 
 export const concrete = (accepts: (variable: IVL.Binder) => boolean) => scoped(ref => ref.tag === "Var" && accepts(ref));
 
-export function scoped(accepts: (reference: Reference) => boolean) {
+export function open(bindings: readonly Binding[]) {
+	const bound = boundBy(bindings);
+	return scoped(ref => ref.tag === "Hole" || bound(ref));
+}
+
+function scoped(accepts: (reference: Reference) => boolean) {
 	return { formula, term };
 
 	function formula(input: IVL.Formula): boolean {

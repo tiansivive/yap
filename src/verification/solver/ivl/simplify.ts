@@ -12,7 +12,7 @@ import { match, P } from "ts-pattern";
 import * as Arithmetic from "./arithmetic";
 import { Build } from "./build";
 import { Patterns } from "./patterns";
-import { type Binding, boundBy, concrete, distinct, sameBinder, scoped } from "./scope";
+import { type Binding, distinct, open, sameBinder } from "./scope";
 import type { IVL } from "./types";
 
 type Bindings = ReadonlyMap<string, IVL.Term>;
@@ -23,8 +23,7 @@ type Scope = { bindings: readonly Binding[]; assumptions: readonly { param: IVL.
 
 export function* implication({ bindings, assumptions, guards, goal }: Scope & IVL.Implication) {
 	// An opaque row or quantifier could hide a use of a witness after its equality disappears.
-	const bound = boundBy(bindings);
-	const scope = scoped(ref => ref.tag === "Hole" || bound(ref));
+	const scope = open(bindings);
 	if (!distinct(bindings) || !scope.formula(goal) || !guards.every(g => scope.formula(g.formula))) {
 		return { guards, goal };
 	}
@@ -63,8 +62,7 @@ export const { under } = env;
 function definition(binder: IVL.Binder, earlier: readonly Binding[], guards: readonly IVL.Guard[]) {
 	const equality = { ...Patterns.Formula.Atom, op: "=" } as const;
 	const witness = { ...Patterns.Term.Var, name: binder.name };
-	// Horn needs the guard v = κ(x) to see the dependency on κ even when v is unused elsewhere.
-	const outer = concrete(boundBy(earlier));
+	const outer = open(earlier);
 	return RA.findFirstMap((guard: IVL.Guard) => {
 		const rhs = match(guard.formula)
 			.with({ ...equality, args: [witness, P._] }, ({ args }) => args[1])
