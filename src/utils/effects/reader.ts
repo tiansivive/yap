@@ -1,5 +1,5 @@
 /* eslint-disable no-restricted-syntax */
-import { Action, AnyAction, ctl, Eff, Handler } from "@yap/utils/effects/freer";
+import { Action, AnyAction, ctl, Eff, Handler, run as execute, with as scoped } from "@yap/utils/effects/freer";
 
 /*
  * An environment threaded through a computation, replaceable over a subprogram.
@@ -18,6 +18,7 @@ export function reader<R, NS extends string = "Reader">(ns: NS = "Reader" as NS)
 	type Asks = Action<`${NS}.asks`, (environment: R) => unknown, unknown>;
 	type Push = Action<`${NS}.push`, (environment: R) => R, undefined>;
 	type Pop = Action<`${NS}.pop`, undefined, undefined>;
+	type Actions = Ask | Asks | Push | Pop;
 
 	const ask = function* () {
 		return yield* ctl.action<Ask>(`${ns}.ask`, undefined);
@@ -38,7 +39,19 @@ export function reader<R, NS extends string = "Reader">(ns: NS = "Reader" as NS)
 		return value;
 	};
 
-	const handlers = (initial: R): Handler<Ask | Asks | Push | Pop, undefined> => {
+	/** Install a fresh environment and forward the other effects to the enclosing run. */
+	function* under<Row extends AnyAction, A>(initial: R, program: Eff<Row, A>) {
+		const [value] = yield* scoped([handlers(initial)], () => program);
+		return value;
+	}
+
+	/** A closed Reader computation has only its return value to report. */
+	function run<A>(initial: R, program: Eff<Actions, A>): A {
+		const [value] = execute(() => program, [handlers(initial)]);
+		return value;
+	}
+
+	const handlers = (initial: R): Handler<Actions, undefined> => {
 		/* This handler owns the scopes; its clauses are the only way to move them. */
 		const scopes: R[] = [initial];
 		const current = () => scopes[scopes.length - 1];
@@ -63,10 +76,10 @@ export function reader<R, NS extends string = "Reader">(ns: NS = "Reader" as NS)
 
 				return ctl.resume(undefined);
 			},
-		} as unknown as Handler<Ask | Asks | Push | Pop, undefined>["clauses"];
+		} as unknown as Handler<Actions, undefined>["clauses"];
 
 		return { clauses, output: () => undefined };
 	};
 
-	return { ask, asks, local, handlers };
+	return { ask, asks, local, under, run, handlers };
 }
