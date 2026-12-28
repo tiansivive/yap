@@ -9,6 +9,7 @@ import { getMonoid, partitionMap } from "fp-ts/Array";
 import * as E from "fp-ts/Either";
 import * as Horn from "../horn";
 import { Patterns } from "../solver/ivl/patterns";
+import type { Binding } from "../solver/ivl/scope";
 import type { IVL } from "../solver/ivl/types";
 import type { Obligation } from "./types";
 import { match, P } from "ts-pattern";
@@ -174,7 +175,7 @@ export const definitions = Eff.reader<ReadonlyMap<number, NF.Value>, "VC.Definit
 export const hypotheses = Eff.reader<Horn.Scope, "VC.Hypotheses">("VC.Hypotheses");
 export const constraints = Eff.writer(getMonoid<Horn.Constraint>());
 
-export type Hypothesis = { binder: IVL.Binder; premise?: IVL.Formula };
+export type Hypothesis = { binding: Binding; premise?: IVL.Formula };
 
 const classify = (guard: Horn.Guard): E.Either<Horn.Guard, Horn.Assumption> =>
 	match(guard.formula)
@@ -188,12 +189,15 @@ export const VC = {
 	extend:
 		(...entries: Hypothesis[]) =>
 		(scope: Horn.Scope): Horn.Scope => {
-			const premises = entries.flatMap(({ binder, premise }) => (premise ? conjuncts(premise) : []).map(formula => ({ formula, declaredAt: binder.level })));
+			const premises = entries.flatMap(({ binding, premise }) => {
+				const declaredAt = binding.tag === "Local" ? binding.level : undefined;
+				return premise ? conjuncts(premise).map(formula => ({ formula, declaredAt })) : [];
+			});
 			const { left: guards, right: assumptions } = partitionMap(classify)(premises.filter(p => p.formula.tag !== "True"));
 			return {
-				binders: [...scope.binders, ...entries.map(entry => entry.binder)],
-				assumptions: [...scope.assumptions, ...assumptions],
-				guards: [...scope.guards, ...guards],
+				bindings: scope.bindings.concat(entries.map(entry => entry.binding)),
+				assumptions: scope.assumptions.concat(assumptions),
+				guards: scope.guards.concat(guards),
 			};
 		},
 	require: function* (goal: IVL.Formula): Verification<IVL.Formula> {
@@ -288,7 +292,7 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		logger.handlers(options.logging ?? false),
 		obligations.handlers(),
 		constraints.handlers(),
-		hypotheses.handlers({ binders: [], assumptions: [], guards: [] }),
+		hypotheses.handlers({ bindings: [], assumptions: [], guards: [] }),
 		supply.handlers(),
 		names.handlers(new Map()),
 		state.handlers(options.state ?? NF.Constructors.Neutral("Sealed", NF.Constructors.External(State.heads.empty, context.ffi[State.heads.empty]))),

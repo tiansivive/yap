@@ -6,6 +6,8 @@ import { match } from "ts-pattern";
 import { Patterns } from "./patterns";
 import type { IVL } from "./types";
 
+export type Binding = { tag: "Local"; binder: IVL.Binder; level: number } | { tag: "Witness"; binder: IVL.Binder };
+
 type Reference = Extract<IVL.Term, { tag: "Var" | "Hole" }>;
 
 export const concrete = (accepts: (variable: IVL.Binder) => boolean) => scoped(ref => ref.tag === "Var" && accepts(ref));
@@ -38,9 +40,9 @@ export function scoped(accepts: (reference: Reference) => boolean) {
 	}
 }
 
-export const boundBy = (binders: readonly IVL.Binder[]) => (v: IVL.Binder) => binders.some(b => sameBinder(b, v));
+export const boundBy = (bindings: readonly Binding[]) => (v: IVL.Binder) => bindings.some(({ binder }) => sameBinder(binder, v));
 
 // A witness introduced by subtyping can acquire a level at a use site, so its name and sort identify it across occurrences.
 export const sameBinder = (a: IVL.Binder, b: IVL.Binder) => a.name === b.name && isEqual(a.sort, b.sort);
 
-export const distinct = (binders: readonly IVL.Binder[]) => uniqBy(binders, b => b.name).length === binders.length;
+export const distinct = (bindings: readonly Binding[]) => uniqBy(bindings, b => b.binder.name).length === bindings.length;

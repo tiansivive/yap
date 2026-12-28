@@ -28,8 +28,8 @@ describe("Logical binder identities", () => {
 		const { answer } = run(ctx, {}, () => bindings({ local: "x" }, type));
 		assert(!Eff.failed(answer));
 		const [witness, local] = answer;
-		expect(witness.binder.level).toBeUndefined();
-		expect(local.binder).toEqual({ name: "x", sort: Build.Real, level: ctx.env.length });
+		expect(witness.binding).toMatchObject({ tag: "Witness", binder: { sort: Build.Real } });
+		expect(local.binding).toEqual({ tag: "Local", binder: { name: "x", sort: Build.Real }, level: ctx.env.length });
 	});
 
 	it("distinguishes repeated names in the initial context", () => {

@@ -72,8 +72,8 @@ export const check = function* (tm: EB.Term, ty: NF.Value): Verification<Verific
 							const sort = yield* mkSort(annotation);
 							const applied = yield* NF.reduce(modalities.liquid, NF.Constructors.Rigid(ctx.env.length), "Explicit");
 							const phi = yield* formula(applied);
-							const binder = { name, sort, level: ctx.env.length };
-							const artefacts = yield* hypotheses.local(VC.extend({ binder, premise: phi }), body);
+							const binder = { name, sort };
+							const artefacts = yield* hypotheses.local(VC.extend({ binding: { tag: "Local", binder, level: ctx.env.length }, premise: phi }), body);
 							const imp = yield* obligations.record("check.abs.quantification", Build.forall([binder], Build.implies(phi, artefacts.vc)), {
 								type: p(() => NF.display(type)),
 								description: `Function term must satisfy body's postcondition under the precondition on ${term.binding.variable}`,

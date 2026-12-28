@@ -11,7 +11,7 @@ import fp from "lodash/fp";
 import { isEqual, isEqualWith, isObject, omit } from "lodash";
 import { isMatching, match } from "ts-pattern";
 import { Build, Patterns, type IVL } from "./solver/ivl";
-import { boundBy, concrete, distinct, sameBinder } from "./solver/ivl/scope";
+import { type Binding, boundBy, concrete, distinct, sameBinder } from "./solver/ivl/scope";
 import * as Simplify from "./solver/ivl/simplify";
 
 export const Positive = { tag: "Atom", op: "=", args: [Patterns.Term.Hole, { tag: "Bool", value: true }] } as const;
@@ -27,7 +27,7 @@ export function* solve(constraints: readonly Constraint[]): Eff.Eff<never, Assig
 
 export type Assumption = { kappa: IVL.Kappa; param: IVL.Binder; level?: number };
 export type Guard = IVL.Guard;
-export type Scope = { binders: readonly IVL.Binder[]; assumptions: readonly Assumption[]; guards: readonly Guard[] };
+export type Scope = { bindings: readonly Binding[]; assumptions: readonly Assumption[]; guards: readonly Guard[] };
 export type Constraint = Scope & { goal: IVL.Formula };
 export type Predicate = { param: IVL.Binder; body: IVL.Formula };
 export type Assignment = ReadonlyMap<IVL.Kappa, Predicate>;
@@ -40,17 +40,17 @@ function* requirements(clause: Constraint) {
 	return classify(clause, implication);
 }
 
-function classify({ binders, assumptions }: Scope, implication: IVL.Implication): O.Option<Use[]> {
+function classify({ bindings, assumptions }: Scope, implication: IVL.Implication): O.Option<Use[]> {
 	const { goal } = implication;
 	const guards = implication.guards.map(g => g.formula);
 	if (guards.some(isMatching(Patterns.Formula.False))) {
 		return O.some([]);
 	}
-	const bound = boundBy(binders);
+	const bound = boundBy(bindings);
 	const scope = concrete(bound);
 	const candidates = assumptions.filter(({ param }) => bound(param));
 	const definitions: Definition[] = candidates.map(({ kappa, param }) => ({ tag: "Definition", kappa, predicate: { param, body: Build.true_() } }));
-	const wellScoped = distinct(binders) && candidates.length === assumptions.length && guards.every(scope.formula);
+	const wellScoped = distinct(bindings) && candidates.length === assumptions.length && guards.every(scope.formula);
 	const open = (): Use[] => candidates.map(({ kappa }) => ({ tag: "Open", kappa }));
 
 	return match(goal)
@@ -65,7 +65,7 @@ function classify({ binders, assumptions }: Scope, implication: IVL.Implication)
 		)
 		.with(Positive, ({ args: [hole] }): O.Option<Use[]> => (scope.term(hole.arg) ? O.some<Use[]>([...open(), { tag: "Goal", kappa: hole.kappa }]) : O.none))
 		.when(scope.formula, () => {
-			const selected = innermost(candidates, binders, implication);
+			const selected = innermost(candidates, bindings, implication);
 			return O.some(selected ? [...definitions, selected] : open());
 		})
 		.otherwise(() => O.none);
@@ -84,18 +84,17 @@ const ignoreOrigin = (left: unknown, right: unknown): boolean | undefined =>
 		? isEqualWith(omit(left, "origin"), omit(right, "origin"), ignoreOrigin)
 		: undefined;
 
-const innermost = (candidates: Assumption[], binders: readonly IVL.Binder[], implication: IVL.Implication): Definition | undefined =>
+const innermost = (candidates: Assumption[], bindings: readonly Binding[], implication: IVL.Implication): Definition | undefined =>
 	candidates.reduceRight<Definition | undefined>((selected, candidate) => {
 		if (selected) {
 			return selected;
 		}
-		const body = abstract(candidate, binders, implication);
+		const body = abstract(candidate, bindings, implication);
 		return body && { tag: "Definition", kappa: candidate.kappa, predicate: { param: candidate.param, body } };
 	}, undefined);
 
-const abstract = ({ param, level = 0 }: Assumption, binders: readonly IVL.Binder[], { guards: premises, goal }: IVL.Implication): IVL.Formula | undefined => {
-	// A match witness can share a level with a lexical binding in the branch.
-	const outer = (v: IVL.Binder) => v.level !== undefined && v.level < level && binders.some(b => b.level === v.level && sameBinder(b, v));
+const abstract = ({ param, level = 0 }: Assumption, bindings: readonly Binding[], { guards: premises, goal }: IVL.Implication): IVL.Formula | undefined => {
+	const outer = (v: IVL.Binder) => bindings.some(b => b.tag === "Local" && b.level < level && b.level === v.level && sameBinder(b.binder, v));
 	const accepts = (v: IVL.Binder) => sameBinder(param, v) || outer(v);
 	// Keep a requirement such as live s Fetch on s when a later argument is in scope.
 	const onlyOuter = concrete(outer).formula(goal) && !concrete(() => false).formula(goal);

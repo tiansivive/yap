@@ -12,40 +12,40 @@ import { match, P } from "ts-pattern";
 import * as Arithmetic from "./arithmetic";
 import { Build } from "./build";
 import { Patterns } from "./patterns";
-import { boundBy, concrete, distinct, sameBinder, scoped } from "./scope";
+import { type Binding, boundBy, concrete, distinct, sameBinder, scoped } from "./scope";
 import type { IVL } from "./types";
 
 type Bindings = ReadonlyMap<string, IVL.Term>;
 const env = Eff.reader<Bindings, "IVL.Env">("IVL.Env");
 type Simplification<A> = Eff.Eff<Eff.Actions<typeof env>, A>;
 
-type Scope = { binders: readonly IVL.Binder[]; assumptions: readonly { param: IVL.Binder }[] };
+type Scope = { bindings: readonly Binding[]; assumptions: readonly { param: IVL.Binder }[] };
 
-export function* implication({ binders, assumptions, guards, goal }: Scope & IVL.Implication) {
+export function* implication({ bindings, assumptions, guards, goal }: Scope & IVL.Implication) {
 	// An opaque row or quantifier could hide a use of a witness after its equality disappears.
-	const bound = boundBy(binders);
+	const bound = boundBy(bindings);
 	const scope = scoped(ref => ref.tag === "Hole" || bound(ref));
-	if (!distinct(binders) || !scope.formula(goal) || !guards.every(g => scope.formula(g.formula))) {
+	if (!distinct(bindings) || !scope.formula(goal) || !guards.every(g => scope.formula(g.formula))) {
 		return { guards, goal };
 	}
 	return yield* env.under(RM.empty, visit(0, guards));
 
 	function* visit(index: number, premises: readonly IVL.Guard[]): Simplification<IVL.Implication> {
-		const binder = binders[index];
-		if (!binder || !premises.length) {
+		const binding = bindings[index];
+		if (!binding || !premises.length) {
 			return { guards: yield* Eff.traverse(premises, guard), goal: yield* formula(goal) };
 		}
-		if (binder.level !== undefined || assumptions.some(({ param }) => sameBinder(param, binder))) {
+		if (binding.tag === "Local" || assumptions.some(({ param }) => sameBinder(param, binding.binder))) {
 			return yield* visit(index + 1, premises);
 		}
-		const point = O.toUndefined(definition(binder, binders.slice(0, index), premises));
+		const point = O.toUndefined(definition(binding.binder, bindings.slice(0, index), premises));
 		if (!point) {
 			return yield* visit(index + 1, premises);
 		}
 
 		const value = yield* term(point.rhs);
 		const remaining = premises.toSpliced(premises.indexOf(point.guard), 1);
-		return yield* env.local(RM.upsertAt(S.Eq)(binder.name, value), visit(index + 1, remaining));
+		return yield* env.local(RM.upsertAt(S.Eq)(binding.binder.name, value), visit(index + 1, remaining));
 	}
 
 	function* guard(input: IVL.Guard) {
@@ -60,7 +60,7 @@ export const Run = {
 
 export const { under } = env;
 
-function definition(binder: IVL.Binder, earlier: readonly IVL.Binder[], guards: readonly IVL.Guard[]) {
+function definition(binder: IVL.Binder, earlier: readonly Binding[], guards: readonly IVL.Guard[]) {
 	const equality = { ...Patterns.Formula.Atom, op: "=" } as const;
 	const witness = { ...Patterns.Term.Var, name: binder.name };
 	// Horn needs the guard v = κ(x) to see the dependency on κ even when v is unused elsewhere.

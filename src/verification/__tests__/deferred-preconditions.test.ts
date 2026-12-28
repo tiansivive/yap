@@ -11,7 +11,7 @@ import { VerificationServiceV2 } from "../V2/service";
 import * as Horn from "../horn";
 import { Build, DSL } from "../solver/ivl";
 import { Validity } from "../validity";
-import { simplify, solve } from "./constraints";
+import { simplify, solve, witness } from "./constraints";
 
 const source = String.raw`
 foreign Fetch: Effect String Num;
@@ -27,14 +27,14 @@ describe("Deferred verification constraints", () => {
 		const lower = DSL.gt(DSL.x, DSL.int(0));
 		const upper = DSL.lt(DSL.x, DSL.int(10), "upper bound");
 		const goal = Build.andWithOrigin([lower, upper], "range");
-		const binder = { name: "x", sort: Build.Int };
+		const binding = witness("x");
 		const predicate = DSL.eq(Build.hole(1, DSL.x), Build.bool(true));
 		const guard = DSL.gt(DSL.x, DSL.int(-1));
 		const applied = DSL.eq(Build.hole(2, DSL.int(1)), Build.bool(true));
 		const premise = Build.and(predicate, guard, applied);
-		const { answer, constraints } = run(defaultContext, Metas.empty, () => hypotheses.local(VC.extend({ binder, premise }), VC.require(goal)));
+		const { answer, constraints } = run(defaultContext, Metas.empty, () => hypotheses.local(VC.extend({ binding, premise }), VC.require(goal)));
 		expect(answer).toBe(goal);
-		const scope = { binders: [binder], assumptions: [{ kappa: 1, param: binder }], guards: [{ formula: guard }, { formula: applied }] };
+		const scope = { bindings: [binding], assumptions: [{ kappa: 1, param: binding.binder }], guards: [{ formula: guard }, { formula: applied }] };
 		expect(constraints).toEqual([
 			{ ...scope, goal: { ...lower, origin: "range" } },
 			{ ...scope, goal: upper },
@@ -92,7 +92,7 @@ describe("Deferred verification constraints", () => {
 						tag: "App",
 						head: { tag: "Const", name: "$live" },
 						args: [
-							Build.var_(state.name, state.sort, state.level),
+							{ tag: "Var", ...state },
 							Build.const_("String", Build.uninterpreted("Type")),
 							Build.const_("Num", Build.uninterpreted("Type")),
 							{ tag: "Const", name: "Fetch" },

@@ -229,7 +229,7 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 			const phiX = yield* scope(name, bt.binder, annotationB, formula(applied));
 
 			const binder = { name, sort };
-			const vcBody = yield* hypotheses.local(VC.extend({ binder, premise: phiX }), body);
+			const vcBody = yield* hypotheses.local(VC.extend({ binding: { tag: "Witness", binder }, premise: phiX }), body);
 			const guarded = yield* obligations.record("subtype.pi.body", Build.forall([binder], Build.implies(phiX, vcBody)), {
 				type: `${display(() => NF.display(at))} <: ${display(() => NF.display(bt))}`,
 				description: `Function result must be subtype under parameter ${bt.binder.variable} assumption`,
@@ -276,7 +276,7 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 				})(),
 			);
 			const binder = { name, sort };
-			const required = yield* hypotheses.local(VC.extend({ binder, premise: phiAt }), VC.require(phiBt));
+			const required = yield* hypotheses.local(VC.extend({ binding: { tag: "Witness", binder }, premise: phiAt }), VC.require(phiBt));
 			const forall = Build.forall([binder], Build.implies(phiAt, required));
 			return Build.and(baseVc, forall);
 		})
