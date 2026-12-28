@@ -39,13 +39,11 @@ export function reader<R, NS extends string = "Reader">(ns: NS = "Reader" as NS)
 		return value;
 	};
 
-	/** Install a fresh environment and forward the other effects to the enclosing run. */
 	function* under<Row extends AnyAction, A>(initial: R, program: Eff<Row, A>) {
 		const [value] = yield* scoped([handlers(initial)], () => program);
 		return value;
 	}
 
-	/** A closed Reader computation has only its return value to report. */
 	function run<A>(initial: R, program: Eff<Actions, A>): A {
 		const [value] = execute(() => program, [handlers(initial)]);
 		return value;
