@@ -18,8 +18,8 @@ import type { IVL } from "./types";
 type Bindings = ReadonlyMap<string, IVL.Term>;
 const env = Eff.reader<Bindings, "IVL.Env">("IVL.Env");
 type Simplification<A> = Eff.Eff<Eff.Actions<typeof env>, A>;
+
 type Scope = { binders: readonly IVL.Binder[]; assumptions: readonly { param: IVL.Binder }[] };
-const Equality = { ...Patterns.Formula.Atom, op: "=" } as const;
 
 export function* implication({ binders, assumptions, guards, goal }: Scope & IVL.Implication) {
 	// An opaque row or quantifier could hide a use of a witness after its equality disappears.
@@ -33,7 +33,7 @@ export function* implication({ binders, assumptions, guards, goal }: Scope & IVL
 	function* visit(index: number, premises: readonly IVL.Guard[]): Simplification<IVL.Implication> {
 		const binder = binders[index];
 		if (!binder || !premises.length) {
-			return { guards: yield* Eff.traverse(premises, simplifyGuard), goal: yield* formula(goal) };
+			return { guards: yield* Eff.traverse(premises, guard), goal: yield* formula(goal) };
 		}
 		if (binder.level !== undefined || assumptions.some(({ param }) => sameBinder(param, binder))) {
 			return yield* visit(index + 1, premises);
@@ -47,23 +47,10 @@ export function* implication({ binders, assumptions, guards, goal }: Scope & IVL
 		const remaining = premises.toSpliced(premises.indexOf(point.guard), 1);
 		return yield* env.local(RM.upsertAt(S.Eq)(binder.name, value), visit(index + 1, remaining));
 	}
-}
 
-function definition(binder: IVL.Binder, earlier: readonly IVL.Binder[], guards: readonly IVL.Guard[]) {
-	const witness = { ...Patterns.Term.Var, name: binder.name };
-	// A predicate on the defining side is still a dependency for Horn to account for.
-	const outer = concrete(boundBy(earlier));
-	return RA.findFirstMap((guard: IVL.Guard) => {
-		const rhs = match(guard.formula)
-			.with({ ...Equality, args: [witness, P._] }, ({ args }) => args[1])
-			.with({ ...Equality, args: [P._, witness] }, ({ args }) => args[0])
-			.otherwise(() => undefined);
-		return rhs && isEqual(binder.sort, Build.sortOf(rhs)) && outer.term(rhs) ? O.some({ guard, rhs }) : O.none;
-	})(guards);
-}
-
-function* simplifyGuard(guard: IVL.Guard) {
-	return { ...guard, formula: yield* formula(guard.formula) };
+	function* guard(input: IVL.Guard) {
+		return { ...input, formula: yield* formula(input.formula) };
+	}
 }
 
 export const Run = {
@@ -72,6 +59,20 @@ export const Run = {
 };
 
 export const { under } = env;
+
+function definition(binder: IVL.Binder, earlier: readonly IVL.Binder[], guards: readonly IVL.Guard[]) {
+	const equality = { ...Patterns.Formula.Atom, op: "=" } as const;
+	const witness = { ...Patterns.Term.Var, name: binder.name };
+	// A predicate on the defining side is still a dependency for Horn to account for.
+	const outer = concrete(boundBy(earlier));
+	return RA.findFirstMap((guard: IVL.Guard) => {
+		const rhs = match(guard.formula)
+			.with({ ...equality, args: [witness, P._] }, ({ args }) => args[1])
+			.with({ ...equality, args: [P._, witness] }, ({ args }) => args[0])
+			.otherwise(() => undefined);
+		return rhs && isEqual(binder.sort, Build.sortOf(rhs)) && outer.term(rhs) ? O.some({ guard, rhs }) : O.none;
+	})(guards);
+}
 
 export function* formula(input: IVL.Formula): Simplification<IVL.Formula> {
 	return yield* match(input)
