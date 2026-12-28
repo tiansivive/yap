@@ -28,7 +28,7 @@ export function* implication({ binders, assumptions, guards, goal }: Scope & IVL
 	if (!distinct(binders) || !scope.formula(goal) || !guards.every(g => scope.formula(g.formula))) {
 		return { guards, goal };
 	}
-	return yield* under(RM.empty, () => visit(0, guards));
+	return yield* env.under(RM.empty, visit(0, guards));
 
 	function* visit(index: number, premises: readonly IVL.Guard[]): Simplification<IVL.Implication> {
 		const binder = binders[index];
@@ -66,19 +66,12 @@ function* simplifyGuard(guard: IVL.Guard) {
 	return { ...guard, formula: yield* formula(guard.formula) };
 }
 
-export const run = (input: IVL.Formula, bindings: Bindings = RM.empty) => interpret(bindings, () => formula(input));
+export const Run = {
+	formula: (input: IVL.Formula, bindings: Bindings = RM.empty) => env.run(bindings, formula(input)),
+	terms: (inputs: readonly IVL.Term[]) => env.run(RM.empty, Eff.traverse(inputs, term)),
+};
 
-export const runTerms = (inputs: IVL.Term[]) => interpret(RM.empty, () => Eff.traverse(inputs, term));
-
-function interpret<A>(bindings: Bindings, program: () => Simplification<A>): A {
-	const [result] = Eff.run(program, [env.handlers(bindings)]);
-	return result;
-}
-
-export function* under<Row extends Eff.AnyAction, A>(bindings: Bindings, program: () => Eff.Eff<Row, A>) {
-	const [result] = yield* Eff.with([env.handlers(bindings)], program);
-	return result;
-}
+export const { under } = env;
 
 export function* formula(input: IVL.Formula): Simplification<IVL.Formula> {
 	return yield* match(input)
@@ -101,7 +94,7 @@ export function* formula(input: IVL.Formula): Simplification<IVL.Formula> {
 		.exhaustive();
 }
 
-function* term(input: IVL.Term): Simplification<IVL.Term> {
+export function* term(input: IVL.Term): Simplification<IVL.Term> {
 	return yield* match(input)
 		.with(Patterns.Term.Var, v => env.asks(bindings => bindings.get(v.name) ?? v))
 		.with(Patterns.Term.Hole, function* (hole) {

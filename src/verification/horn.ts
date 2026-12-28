@@ -135,7 +135,7 @@ function* combine(uses: Use[]): Eff.Eff<never, [IVL.Kappa, Predicate][]> {
 	}
 	const arg = variable(param);
 	const requirements = definitions.filter(d => !isMatching(Patterns.Formula.True, d.body));
-	const bodies = yield* Eff.traverse(requirements, d => Simplify.under(RM.singleton(d.param.name, arg), () => Simplify.formula(d.body)));
+	const bodies = yield* Eff.traverse(requirements, d => Simplify.under(RM.singleton(d.param.name, arg), Simplify.formula(d.body)));
 	if (!bodies.length && uses.some(isMatching({ tag: "Goal" }))) {
 		return [];
 	}

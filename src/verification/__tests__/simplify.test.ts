@@ -1,3 +1,4 @@
+import * as Eff from "@yap/utils/effects";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { Build, DSL } from "../solver/ivl";
 import * as Simplify from "../solver/ivl/simplify";
@@ -14,7 +15,7 @@ describe("Simplifying open IVL", () => {
 
 		const argument = mul(add(x, int(1)), int(2));
 		const goal = eq(Build.hole(7, argument), Build.bool(true), "goal");
-		expect(Simplify.run(goal, new Map([["x", int(5)]]))).toEqual(eq(Build.hole(7, int(12)), Build.bool(true), "goal"));
+		expect(Simplify.Run.formula(goal, new Map([["x", int(5)]]))).toEqual(eq(Build.hole(7, int(12)), Build.bool(true), "goal"));
 	});
 
 	it("keeps full applications, modalities and the levels of free variables for readback", () => {
@@ -24,7 +25,7 @@ describe("Simplifying open IVL", () => {
 		const argument = Build.modal(Build.prop(gt(x, outer, "argument")));
 		const app = Build.app(Build.var_("callee", sort), [x, argument], Build.Int, [0]);
 		const input = eq({ ...app, icit: "Implicit" }, outer, "goal");
-		const result = Simplify.run(
+		const result = Simplify.Run.formula(
 			input,
 			new Map([
 				["callee", head],
@@ -38,14 +39,14 @@ describe("Simplifying open IVL", () => {
 
 	it("keeps division by zero and open arithmetic as terms", () => {
 		const input = eq(Build.arith("/", int(1), x, Build.Int), add(x, y));
-		expect(Simplify.run(input, new Map([["x", int(0)]]))).toEqual(eq(Build.arith("/", int(1), int(0), Build.Int), add(int(0), y)));
+		expect(Simplify.Run.formula(input, new Map([["x", int(0)]]))).toEqual(eq(Build.arith("/", int(1), int(0), Build.Int), add(int(0), y)));
 	});
 
 	it("keeps a nonterminating quotient and a fractional integer division symbolic", () => {
 		const third = Build.arith("/", Build.num(1, Build.Real), Build.num(3, Build.Real), Build.Real);
 		const half = Build.arith("/", int(1), int(2), Build.Int);
 		const goal = eq(Build.app("f", [third, half], Build.Int), x);
-		expect(Simplify.run(goal)).toEqual(goal);
+		expect(Simplify.Run.formula(goal)).toEqual(goal);
 	});
 
 	it("compares decimal literals exactly beyond machine precision", () => {
@@ -56,7 +57,9 @@ describe("Simplifying open IVL", () => {
 	});
 
 	it("reduces arithmetic after looking up a binding", () => {
-		const input = eq(add(x, int(1)), y);
-		expect(Simplify.run(input, new Map([["x", int(5)]]))).toEqual(eq(int(6), y));
+		const bindings = new Map([["x", int(5)]]);
+		const sum = Simplify.term(add(x, int(1)));
+		const [result] = Eff.run(() => Simplify.under(bindings, sum), []);
+		expect(result).toEqual(int(6));
 	});
 });

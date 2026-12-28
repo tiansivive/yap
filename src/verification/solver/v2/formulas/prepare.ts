@@ -17,7 +17,7 @@ const reject = (hole: IVL.Hole): never => {
 
 export const prepare = (formula: IVL.Formula, assignment?: Horn.Assignment): IVL.Formula => {
 	// Simplify stops at binders. Each quantified body starts its own scope.
-	const scope = (input: IVL.Formula): IVL.Formula => Simplify.run(visit(input));
+	const scope = (input: IVL.Formula): IVL.Formula => Simplify.Run.formula(visit(input));
 
 	const visit = (formula: IVL.Formula): IVL.Formula =>
 		match(formula)
@@ -41,7 +41,7 @@ export const prepare = (formula: IVL.Formula, assignment?: Horn.Assignment): IVL
 						return reject(hole);
 					}
 					const env = new Map([[definition.param.name, hole.arg]]);
-					return Lift.term(Build.prop(Simplify.run(definition.body, env)), body, origin);
+					return Lift.term(Build.prop(Simplify.Run.formula(definition.body, env)), body, origin);
 				})
 				.with(Patterns.Term.Modal, ({ value }) => Lift.term(value, body, origin))
 				.with(Patterns.Term.Prop, ({ value }) => {
@@ -77,7 +77,7 @@ export const prepare = (formula: IVL.Formula, assignment?: Horn.Assignment): IVL
 			.otherwise(hints =>
 				match(hints.filter(({ terms }) => !terms.some(Pending.term)))
 					.with([], () => undefined)
-					.otherwise(safe => safe.map(({ terms }) => ({ terms: Simplify.runTerms(terms) }))),
+					.otherwise(safe => safe.map(({ terms }) => ({ terms: Simplify.Run.terms(terms) }))),
 			);
 
 	const Pending = {

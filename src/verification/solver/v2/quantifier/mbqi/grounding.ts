@@ -8,7 +8,7 @@ import * as Simplify from "../../../ivl/simplify";
 import type { IVL } from "../../../ivl/types";
 import type { Simplification } from "../model";
 
-export const ground = (formula: IVL.Formula, candidate: Candidate): Simplification => classify(Simplify.run(formula, candidate));
+export const ground = (formula: IVL.Formula, candidate: Candidate): Simplification => classify(Simplify.Run.formula(formula, candidate));
 
 export type Candidate = ReadonlyMap<string, IVL.Term>;
 
