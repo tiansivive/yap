@@ -168,7 +168,7 @@ describe("prepare", () => {
 			const param = { name: "x", sort: Build.Int };
 			const body = DSL.eq(DSL.add(DSL.x, DSL.int(1)), DSL.int(6));
 			const predicate = Build.hole(7, DSL.int(5));
-			expect(prepare(DSL.eq(predicate, Build.bool(true)), new Map([[7, { param, body }]]))).toEqual(DSL.T);
+			expect(prepare(DSL.eq(predicate, Build.bool(true)), new Map([[7, { param, body, captures: new Map() }]]))).toEqual(DSL.T);
 		});
 
 		it("folds constant addition", () => {

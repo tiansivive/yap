@@ -4,7 +4,7 @@ import { Validity } from "../validity";
 import { solve, witness } from "./constraints";
 
 const { and, eq, gt, int, lt, x, y } = DSL;
-const assume = (kappa: IVL.Kappa, name: string) => ({ kappa, param: { name, sort: Build.Int } });
+const assume = (kappa: IVL.Kappa, name: string) => ({ kappa, param: { name, sort: Build.Int }, createdAt: 0 });
 const hole = (id: IVL.Kappa, arg: IVL.Term) => eq(Build.hole(id, arg), Build.bool(true));
 
 describe("Solving emitted Horn constraints", () => {
@@ -21,8 +21,8 @@ describe("Solving emitted Horn constraints", () => {
 		},
 	);
 
-	it("discharges an assumed predicate through a witness at a deeper level", () => {
-		const guards = [{ formula: eq(y, Build.var_("x", Build.Int, 2)) }];
+	it("discharges an assumed predicate through a witness equality", () => {
+		const guards = [{ formula: eq(y, x) }];
 		const scope = { bindings: [witness("x"), witness("y")], assumptions: [assume(1, "x")], guards };
 		expect(solve([{ ...scope, goal: hole(1, y) }]).get(1)?.body).toEqual(DSL.T);
 	});
@@ -30,11 +30,26 @@ describe("Solving emitted Horn constraints", () => {
 	it("excludes a match witness from a predicate's captured locals", () => {
 		const local = { tag: "Local", binder: { name: "n", sort: Build.Int }, level: 0 } as const;
 		const bindings = [local, witness("y"), witness("x")];
-		const assumptions = [{ ...assume(1, "x"), level: 1 }];
+		const assumptions = [{ ...assume(1, "x"), createdAt: 1 }];
 		const scope = { bindings, assumptions, guards: [] };
-		const goal = lt(x, Build.var_("n", Build.Int, 0));
-		expect(solve([{ ...scope, goal }]).get(1)?.body).toEqual(goal);
-		expect(solve([{ ...scope, goal: lt(x, Build.var_("y", Build.Int, 0)) }]).size).toBe(0);
+		const goal = lt(x, Build.var_("n", Build.Int));
+		expect(solve([{ ...scope, goal }]).get(1)).toEqual({ param: { name: "x", sort: Build.Int }, body: goal, captures: new Map([["n", 0]]) });
+		expect(solve([{ ...scope, goal: lt(x, y) }]).size).toBe(0);
+	});
+
+	it("captures a branch condition and leaves the outer contract with its caller", () => {
+		const n = Build.var_("n", Build.Int);
+		const outer = { tag: "Local", binder: { name: "n", sort: Build.Int }, level: 0 } as const;
+		const later = { tag: "Local", binder: { name: "y", sort: Build.Int }, level: 1 } as const;
+		const bindings = [outer, later, witness("x")];
+		const assumptions = [{ ...assume(1, "x"), createdAt: 1 }];
+		const branch = lt(n, int(5));
+		const guards = [{ formula: gt(n, int(0)), declaredBy: outer.binder }, { formula: branch }];
+		const goal = gt(x, int(0));
+		const inferred = solve([{ bindings, assumptions, guards, goal }]).get(1);
+		expect(inferred?.body).toEqual(DSL.implies(branch, goal));
+		expect(inferred?.captures).toEqual(new Map([["n", 0]]));
+		expect(solve([{ bindings, assumptions, guards, goal: lt(x, y) }]).size).toBe(0);
 	});
 
 	it("keeps an open predicate in a Boolean guard outside direct inference", () => {
@@ -54,6 +69,7 @@ describe("Solving emitted Horn constraints", () => {
 		]);
 		expect(assignment.get(1)).toEqual({
 			param: { name: "x", sort: Build.Int },
+			captures: new Map(),
 			body: and(gt(x, int(0)), lt(x, int(10)), DSL.implies(gt(x, int(2)), lt(x, int(5)))),
 		});
 		expect(Validity.check(hole(1, int(1)), assignment).tag).toBe("valid");

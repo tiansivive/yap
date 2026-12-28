@@ -7,7 +7,7 @@ import type * as Horn from "../../horn";
 import { Patterns, type IVL } from "../../solver/ivl";
 import { reader, type Verification } from "../effects";
 
-export function* readback({ annotation, meta }: Metas.Entry, { param, body }: Horn.Predicate): Verification<NF.Value> {
+export function* readback({ annotation, meta }: Metas.Entry, { param, body, captures }: Horn.Predicate): Verification<NF.Value> {
 	assert(isMatching(NF.Patterns.Pi, annotation), `Expected a Pi annotation for predicate ?${meta.val}`);
 	const {
 		binder,
@@ -42,11 +42,11 @@ export function* readback({ annotation, meta }: Metas.Entry, { param, body }: Ho
 				}
 				throw new Error(`Not Yet Implemented: readback of constant ${name}`);
 			})
-			.with(Patterns.Term.Var, ({ name, level }) => {
-				// Subtyping can introduce the witness deeper than the predicate's binder. Rebind only that witness when closing the solution.
+			.with(Patterns.Term.Var, ({ name }) => {
 				if (name === param.name) {
 					return C.Rigid(meta.lvl);
 				}
+				const level = captures.get(name);
 				assert(level !== undefined && level >= 0 && level < meta.lvl, `Out-of-scope variable ${name} in Horn solution for ?${meta.val}`);
 				return C.Rigid(level);
 			})

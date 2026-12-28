@@ -270,7 +270,7 @@ export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 			if (!definition) {
 				const entry = ctx.env[EB.lvl2idx(ctx, variable.lvl)];
 				const sort = yield* mkSort(entry.type[2]);
-				return Build.var_(nameAt(yield* names.ask(), variable.lvl), sort, variable.lvl);
+				return Build.var_(nameAt(yield* names.ask(), variable.lvl), sort);
 			}
 			return yield* term(definition);
 		})

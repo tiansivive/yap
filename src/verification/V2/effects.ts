@@ -190,8 +190,8 @@ export const VC = {
 		(...entries: Hypothesis[]) =>
 		(scope: Horn.Scope): Horn.Scope => {
 			const premises = entries.flatMap(({ binding, premise }) => {
-				const declaredAt = binding.tag === "Local" ? binding.level : undefined;
-				return premise ? conjuncts(premise).map(formula => ({ formula, declaredAt })) : [];
+				const declaredBy = binding.tag === "Local" ? binding.binder : undefined;
+				return premise ? conjuncts(premise).map(formula => ({ formula, declaredBy })) : [];
 			});
 			const { left: guards, right: assumptions } = partitionMap(classify)(premises.filter(p => p.formula.tag !== "True"));
 			return {
@@ -203,7 +203,7 @@ export const VC = {
 	require: function* (goal: IVL.Formula): Verification<IVL.Formula> {
 		const scope = yield* hypotheses.ask();
 		const registry = yield* Metas.registry.get();
-		const assumptions = scope.assumptions.map(a => ({ ...a, level: Metas.lookup(registry, a.kappa)?.meta.lvl }));
+		const assumptions = scope.assumptions.map(a => ({ ...a, createdAt: Metas.lookup(registry, a.kappa)?.meta.lvl ?? 0 }));
 		yield* constraints.tell(conjuncts(goal).map(part => ({ ...scope, assumptions, goal: part })));
 		return goal;
 	},

@@ -39,7 +39,7 @@ export namespace Build {
 
 	// --- Terms ---
 	export const hole = (kappa: IVL.Kappa, arg: IVL.Term): IVL.Hole => ({ tag: "Hole", kappa, arg });
-	export const var_ = (name: string, sort: IVL.Sort, level?: number): IVL.Term => ({ tag: "Var", name, sort, level });
+	export const var_ = (name: string, sort: IVL.Sort): IVL.Term => ({ tag: "Var", name, sort });
 	export const const_ = (name: string, sort: IVL.Sort): IVL.Term => ({ tag: "Const", name, sort });
 	export const num = (value: string | number, sort: IVL.NumSort): IVL.Term => ({ tag: "Num", value: value.toString(), sort });
 	export const bool = (value: boolean): IVL.Term => ({ tag: "Bool", value });

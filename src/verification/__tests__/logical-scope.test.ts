@@ -112,7 +112,7 @@ describe("Logical binder identities", () => {
 			return { actual, earlier, later };
 		});
 		assert(!Eff.failed(answer));
-		const value = Build.var_("v", Build.Real, ctx.env.length);
+		const value = Build.var_("v", Build.Real);
 
 		expect(answer.actual).toEqual(Build.and(Build.atom(">", value, answer.earlier), Build.atom(">", value, answer.later)));
 	});
@@ -152,7 +152,7 @@ describe("Logical binder identities", () => {
 		const second = first.body;
 		assert(second.body.tag === "Implies");
 
-		expect(second.body.left).toEqual(Build.atom("=", Build.var_(second.binders[0].name, Build.Real, 1), Build.var_(first.binders[0].name, Build.Real, 0)));
+		expect(second.body.left).toEqual(Build.atom("=", Build.var_(second.binders[0].name, Build.Real), Build.var_(first.binders[0].name, Build.Real)));
 		expect(Validity.check(answer.vc).tag).toBe("valid");
 	});
 });

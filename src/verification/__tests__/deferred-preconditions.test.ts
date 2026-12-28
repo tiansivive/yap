@@ -34,7 +34,7 @@ describe("Deferred verification constraints", () => {
 		const premise = Build.and(predicate, guard, applied);
 		const { answer, constraints } = run(defaultContext, Metas.empty, () => hypotheses.local(VC.extend({ binding, premise }), VC.require(goal)));
 		expect(answer).toBe(goal);
-		const scope = { bindings: [binding], assumptions: [{ kappa: 1, param: binding.binder }], guards: [{ formula: guard }, { formula: applied }] };
+		const scope = { bindings: [binding], assumptions: [{ kappa: 1, param: binding.binder, createdAt: 0 }], guards: [{ formula: guard }, { formula: applied }] };
 		expect(constraints).toEqual([
 			{ ...scope, goal: { ...lower, origin: "range" } },
 			{ ...scope, goal: upper },
@@ -92,7 +92,7 @@ describe("Deferred verification constraints", () => {
 						tag: "App",
 						head: { tag: "Const", name: "$live" },
 						args: [
-							{ tag: "Var", ...state },
+							Build.var_(state.name, state.sort),
 							Build.const_("String", Build.uninterpreted("Type")),
 							Build.const_("Num", Build.uninterpreted("Type")),
 							{ tag: "Const", name: "Fetch" },

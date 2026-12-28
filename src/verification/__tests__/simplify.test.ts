@@ -18,10 +18,10 @@ describe("Simplifying open IVL", () => {
 		expect(Simplify.Run.formula(goal, new Map([["x", int(5)]]))).toEqual(eq(Build.hole(7, int(12)), Build.bool(true), "goal"));
 	});
 
-	it("keeps full applications, modalities and the levels of free variables for readback", () => {
+	it("keeps full applications, modalities and free variables for readback", () => {
 		const sort = Build.fn([Build.Int, Build.Bool], Build.Int);
 		const head = Build.const_("f", sort);
-		const outer = Build.var_("outer", Build.Int, 0);
+		const outer = Build.var_("outer", Build.Int);
 		const argument = Build.modal(Build.prop(gt(x, outer, "argument")));
 		const app = Build.app(Build.var_("callee", sort), [x, argument], Build.Int, [0]);
 		const input = eq({ ...app, icit: "Implicit" }, outer, "goal");

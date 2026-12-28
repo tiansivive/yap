@@ -42,7 +42,6 @@ export function scoped(accepts: (reference: Reference) => boolean) {
 
 export const boundBy = (bindings: readonly Binding[]) => (v: IVL.Binder) => bindings.some(({ binder }) => sameBinder(binder, v));
 
-// A witness introduced by subtyping can acquire a level at a use site, so its name and sort identify it across occurrences.
 export const sameBinder = (a: IVL.Binder, b: IVL.Binder) => a.name === b.name && isEqual(a.sort, b.sort);
 
 export const distinct = (bindings: readonly Binding[]) => uniqBy(bindings, b => b.binder.name).length === bindings.length;

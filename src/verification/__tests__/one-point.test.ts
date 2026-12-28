@@ -29,28 +29,23 @@ describe("One-point simplification", () => {
 	});
 
 	it("simplifies earlier guards and retains the second equality and its scope", () => {
-		const guards = [{ formula: gt(y, int(0), "positive"), declaredAt: 1 }, { formula: eq(y, x) }, { formula: eq(y, int(1), "branch"), declaredAt: 2 }];
+		const guards = [{ formula: gt(y, int(0), "positive"), declaredBy: outer.binder }, { formula: eq(y, x) }, { formula: eq(y, int(1), "branch") }];
 		expect(simplify({ ...scope, guards, goal: gt(y, int(5), "goal") })).toEqual({
-			guards: [
-				{ formula: gt(x, int(0), "positive"), declaredAt: 1 },
-				{ formula: eq(x, int(1), "branch"), declaredAt: 2 },
-			],
+			guards: [{ formula: gt(x, int(0), "positive"), declaredBy: outer.binder }, { formula: eq(x, int(1), "branch") }],
 			goal: gt(x, int(5), "goal"),
 		});
 	});
 
-	it("matches a witness by name and sort even when its occurrence shares a lexical level", () => {
-		const local = Build.var_("x", Build.Int, 0);
-		const use = Build.var_("y", Build.Int, 0);
-		const guards = [{ formula: eq(local, int(3)) }, { formula: eq(local, use) }];
-		expect(simplify({ ...scope, guards, goal: gt(use, int(1)) })).toEqual({
-			guards: [{ formula: eq(local, int(3)) }],
-			goal: gt(local, int(1)),
+	it("eliminates the witness and preserves the local's equality", () => {
+		const guards = [{ formula: eq(x, int(3)) }, { formula: eq(x, y) }];
+		expect(simplify({ ...scope, guards, goal: gt(y, int(1)) })).toEqual({
+			guards: [{ formula: eq(x, int(3)) }],
+			goal: gt(x, int(1)),
 		});
 	});
 
 	it("keeps predicate parameters available for abstraction", () => {
-		const assumptions = [{ kappa: 1, param: witness("y").binder }];
+		const assumptions = [{ kappa: 1, param: witness("y").binder, createdAt: 0 }];
 		const guards = [{ formula: eq(y, x) }];
 		const goal = gt(y, int(0));
 		expect(simplify({ ...scope, assumptions, guards, goal })).toEqual({ guards, goal });

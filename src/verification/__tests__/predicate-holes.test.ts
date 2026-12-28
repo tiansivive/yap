@@ -24,7 +24,7 @@ describe("Open predicate translation", () => {
 		});
 		assert(!Eff.failed(answer));
 		const { result, predicate } = answer;
-		expect(result).toEqual(Build.app(Build.var_("f", Build.fn([Build.Bool], Build.Bool), 0), [Build.hole(predicate.val, Build.bool(true))], Build.Bool));
+		expect(result).toEqual(Build.app(Build.var_("f", Build.fn([Build.Bool], Build.Bool)), [Build.hole(predicate.val, Build.bool(true))], Build.Bool));
 	});
 
 	it("reports the blocking predicate when the concrete solver receives an open formula", () => {
@@ -41,7 +41,7 @@ describe("Open predicate translation", () => {
 		const kappa = 7;
 		const param = { name: "x", sort: Build.Int };
 		const positive = Build.atom(">", Build.var_(param.name, param.sort), Build.num(0, Build.Int));
-		const assignment = new Map([[kappa, { param, body: positive }]]);
+		const assignment = new Map([[kappa, { param, body: positive, captures: new Map() }]]);
 		const wrapped = (arg: IVL.Term) => Build.app("f", [Build.num(3, Build.Int), arg], Build.Int);
 		const input = Build.hole(kappa, Build.num(-1, Build.Int));
 		const formula = Build.atom("=", wrapped(input), wrapped(Build.bool(false)));
