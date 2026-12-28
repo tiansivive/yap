@@ -5,6 +5,7 @@ import * as DSL from "../../../ivl/dsl";
 import type { IVL } from "../../../ivl/types";
 import * as Core from "../../core";
 import * as EUF from "../../euf";
+import { prepare } from "../../formulas/prepare";
 import * as EMatch from "../ematch";
 import * as MBQI from "../mbqi";
 import { State } from "../model";
@@ -46,6 +47,21 @@ describe("v2 E-matching", () => {
 });
 
 describe("v2 E-matching rounds", () => {
+	it("matches the prepared trigger and finds the instantiated body in the atom table", () => {
+		const sum = DSL.add(DSL.int(2), DSL.int(3));
+		const trigger = Build.app("f", [DSL.x, sum], Build.Int);
+		const body = DSL.eq(Build.app("g", [DSL.x, sum], Build.Int), DSL.int(0));
+		const formula = DSL.forall([{ name: "x", sort: Build.Int }], body, undefined, [{ terms: [trigger] }]);
+		const quantifiers = EMatch.create(prepare(formula));
+
+		const a = Build.const_("a", Build.Int);
+		const arena = EUF.Intern.term(EUF.Intern.empty, Build.app("f", [a, DSL.int(5)], Build.Int));
+		const encoding = CNF.withAtom(TEST_LITERAL, "=", [Build.app("g", [a, DSL.int(5)], Build.Int), DSL.int(0)]);
+		const [result] = run(EMatch.round(), withArena(arena.state, quantifiers, encoding));
+
+		expect(result.lemmas.map(lemma => lemma.clause.literals)).toEqual([[TEST_LITERAL]]);
+	});
+
 	it("generates a lemma from an E-matching substitution", () => {
 		const fx = Build.app("f", [DSL.x], Build.Int);
 		const f_a = Build.app("f", [Build.const_("a", Build.Int)], Build.Int);

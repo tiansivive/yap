@@ -175,6 +175,16 @@ describe("prepare", () => {
 			const result = prepare(DSL.eq(DSL.add(DSL.int(2), DSL.int(3)), DSL.int(5)));
 			expect(result.tag).toBe("True");
 		});
+
+		it("folds arithmetic inside nested universal and existential binders", () => {
+			const outer = [{ name: "x", sort: Build.Int }];
+			const inner = [{ name: "y", sort: Build.Int }];
+			const application = Build.app("f", [DSL.x, DSL.y], Build.Int);
+			const body = DSL.eq(application, DSL.add(DSL.int(2), DSL.int(3)));
+			const formula = Build.forall(outer, Build.exists(inner, body));
+
+			expect(prepare(formula)).toEqual(Build.forall(outer, Build.exists(inner, DSL.eq(application, DSL.int(5)))));
+		});
 	});
 
 	describe("flattening", () => {

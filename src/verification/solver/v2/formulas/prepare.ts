@@ -16,9 +16,6 @@ const reject = (hole: IVL.Hole): never => {
 };
 
 export const prepare = (formula: IVL.Formula, assignment?: Horn.Assignment): IVL.Formula => {
-	// Each quantified body needs its own simplification pass because Simplify stops at binders.
-	const scope = (input: IVL.Formula): IVL.Formula => Simplify.Run.formula(visit(input));
-
 	const visit = (formula: IVL.Formula): IVL.Formula =>
 		match(formula)
 			.with(Patterns.Formula.True, Patterns.Formula.False, f => f)
@@ -26,9 +23,9 @@ export const prepare = (formula: IVL.Formula, assignment?: Horn.Assignment): IVL
 			.with(Patterns.Formula.And, ({ values, origin }) => Build.andWithOrigin(values.map(visit), origin))
 			.with(Patterns.Formula.Or, ({ values, origin }) => Build.orWithOrigin(values.map(visit), origin))
 			.with(Patterns.Formula.Implies, ({ left, right, origin }) => Build.implies(visit(left), visit(right), origin))
-			.with(Patterns.Formula.Forall, ({ binders, body, triggers: hints, origin }) => Build.forall(binders, scope(body), origin, triggers(hints)))
-			.with(Patterns.Formula.Exists, ({ binders, body, origin }) => Build.exists(binders, scope(body), origin))
-			.with(Patterns.Formula.Atom, ({ op, args, origin }) => Lift.args(args, ([left, right]) => Bool.atom(op, [left, right], origin), origin))
+			.with(Patterns.Formula.Forall, ({ binders, body, triggers: hints, origin }) => Build.forall(binders, visit(body), origin, triggers(hints)))
+			.with(Patterns.Formula.Exists, ({ binders, body, origin }) => Build.exists(binders, visit(body), origin))
+			.with(Patterns.Formula.Atom, ({ op, args, origin }) => Lift.args(args, lifted => Bool.atom(op, Simplify.Run.terms(lifted), origin), origin))
 			.exhaustive();
 
 	/* Splitting at the containing atom keeps each formula value inside its original binders. */
@@ -98,17 +95,17 @@ export const prepare = (formula: IVL.Formula, assignment?: Horn.Assignment): IVL
 				.exhaustive(),
 	};
 
-	return scope(formula);
+	return visit(formula);
 };
 
 /* Expressing both Boolean literals through equality to true makes their distinction visible to the solver. */
 const Bool = {
-	atom: (op: IVL.AtomOp, args: [IVL.Term, IVL.Term], origin?: string): IVL.Formula =>
-		match([op, ...args] as const)
+	atom: (op: IVL.AtomOp, [left, right]: readonly IVL.Term[], origin?: string): IVL.Formula =>
+		match([op, left, right] as const)
 			.with([P.union("=", "!="), Patterns.Term.Bool, Patterns.Term.Bool], ([op, l, r]) => Bool.truth((l.value === r.value) === (op === "="), origin))
 			.with([P.union("=", "!="), Patterns.Term.Bool, P._], ([op, l, r]) => Bool.literal(op, r, l.value, origin))
 			.with([P.union("=", "!="), P._, Patterns.Term.Bool], ([op, l, r]) => Bool.literal(op, l, r.value, origin))
-			.otherwise(() => Build.atom(op, args[0], args[1], origin)),
+			.otherwise(() => Build.atom(op, left, right, origin)),
 
 	literal: (op: "=" | "!=", term: IVL.Term, value: boolean, origin?: string): IVL.Formula =>
 		match(value === (op === "="))
