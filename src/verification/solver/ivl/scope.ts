@@ -40,7 +40,7 @@ export function scoped(accepts: (reference: Reference) => boolean) {
 
 export const boundBy = (binders: readonly IVL.Binder[]) => (v: IVL.Binder) => binders.some(b => sameBinder(b, v));
 
-// Subtyping introduces witnesses without a declaration level. Their occurrences can still carry one.
+// A witness introduced by subtyping can acquire a level at a use site, so its name and sort identify it across occurrences.
 export const sameBinder = (a: IVL.Binder, b: IVL.Binder) => a.name === b.name && isEqual(a.sort, b.sort);
 
 export const distinct = (binders: readonly IVL.Binder[]) => uniqBy(binders, b => b.name).length === binders.length;

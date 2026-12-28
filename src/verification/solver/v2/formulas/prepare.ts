@@ -1,4 +1,4 @@
-// Formula preparation for the v2 solver pipeline.
+// The solver expands assigned predicates and lifts Boolean conditions into the enclosing IVL formula.
 // IVL = Intermediate Verification Language.
 // https://github.com/tiansivive/z-yap/blob/main/zettels/cdcl-t-solver.md
 
@@ -16,7 +16,7 @@ const reject = (hole: IVL.Hole): never => {
 };
 
 export const prepare = (formula: IVL.Formula, assignment?: Horn.Assignment): IVL.Formula => {
-	// Simplify stops at binders. Each quantified body starts its own scope.
+	// Each quantified body needs its own simplification pass because Simplify stops at binders.
 	const scope = (input: IVL.Formula): IVL.Formula => Simplify.Run.formula(visit(input));
 
 	const visit = (formula: IVL.Formula): IVL.Formula =>

@@ -63,7 +63,7 @@ export const { under } = env;
 function definition(binder: IVL.Binder, earlier: readonly IVL.Binder[], guards: readonly IVL.Guard[]) {
 	const equality = { ...Patterns.Formula.Atom, op: "=" } as const;
 	const witness = { ...Patterns.Term.Var, name: binder.name };
-	// A predicate on the defining side is still a dependency for Horn to account for.
+	// Horn needs the guard v = κ(x) to see the dependency on κ even when v is unused elsewhere.
 	const outer = concrete(boundBy(earlier));
 	return RA.findFirstMap((guard: IVL.Guard) => {
 		const rhs = match(guard.formula)
