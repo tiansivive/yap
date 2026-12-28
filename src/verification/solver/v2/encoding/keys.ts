@@ -22,7 +22,7 @@ export const term = (value: IVL.Term): string =>
 		.with({ tag: "Arith" }, ({ op, args }) => `(${op} ${term(args[0])} ${term(args[1])})`)
 		.with({ tag: "Row" }, ({ row }) => `(row ${rows(row)})`)
 		.with(Patterns.Term.Modal, Patterns.Term.Prop, Patterns.Term.Hole, term => {
-			throw new Error(`Formula normalization must eliminate ${term.tag} before term encoding`);
+			throw new Error(`Formula preparation must eliminate ${term.tag} before term encoding`);
 		})
 		.exhaustive();
 

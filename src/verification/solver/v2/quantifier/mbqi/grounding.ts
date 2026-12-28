@@ -3,16 +3,16 @@
 // https://github.com/tiansivive/z-yap/blob/main/zettels/mbqi.md
 
 import { match } from "ts-pattern";
-import { Substitute } from "../../../ivl/substitute";
 import { Patterns } from "../../../ivl/patterns";
+import * as Simplify from "../../../ivl/simplify";
 import type { IVL } from "../../../ivl/types";
 import type { Simplification } from "../model";
 
-export const ground = (formula: IVL.Formula, candidate: Candidate): Simplification => simplify(Substitute.formula(formula, candidate));
+export const ground = (formula: IVL.Formula, candidate: Candidate): Simplification => classify(Simplify.Run.formula(formula, candidate));
 
 export type Candidate = ReadonlyMap<string, IVL.Term>;
 
-const simplify = (formula: IVL.Formula): Simplification =>
+const classify = (formula: IVL.Formula): Simplification =>
 	match(formula)
 		.with(Patterns.Formula.True, () => ({ tag: "tautology" }) satisfies Simplification)
 		.with(Patterns.Formula.False, () => ({ tag: "contradiction" }) satisfies Simplification)

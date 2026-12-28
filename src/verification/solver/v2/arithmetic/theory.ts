@@ -10,7 +10,7 @@ import type { Conflict, Literal } from "../cdcl";
 import * as Encoding from "../encoding";
 import { Bounds } from "./bounds";
 import { type Constraint, Normalize } from "./normalize";
-import { Rational } from "./rational";
+import { Rational } from "../../rational";
 import type { Event as ArithmeticEvent } from "./simplex";
 import { Simplex, type Tableau } from "./simplex";
 

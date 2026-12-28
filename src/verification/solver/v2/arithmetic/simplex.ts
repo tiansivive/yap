@@ -8,7 +8,7 @@ import type { Either } from "fp-ts/lib/Either";
 import { match } from "ts-pattern";
 import type { Conflict, Literal } from "../cdcl";
 import { Delta } from "./delta";
-import { Rational } from "./rational";
+import { Rational } from "../../rational";
 
 const MAX_PIVOTS = 100;
 

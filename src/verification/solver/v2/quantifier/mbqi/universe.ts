@@ -13,13 +13,18 @@ export const from = (arena: Arena.State, quantifiers: Info[]): Universe => merge
 
 export type Universe = Map<string, IVL.Term[]>;
 
-export const sort = (s: IVL.Sort): string => sort_(s);
+// A missing numeric domain would discard the entire product of candidate bindings.
+export const domain = (universe: Universe, sort: IVL.Sort): IVL.Term[] =>
+	universe.get(sort_(sort)) ??
+	match(sort)
+		.with(Patterns.Sort.Int, Patterns.Sort.Real, numeric => [Build.num(0, numeric)])
+		.otherwise(() => []);
 
 const sort_ = (s: IVL.Sort): string =>
 	match(s)
 		.with(Patterns.Sort.Bool, () => "Bool")
-		.with(Patterns.Sort.Int, () => "Num")
-		.with(Patterns.Sort.Real, () => "Num")
+		.with(Patterns.Sort.Int, () => "Int")
+		.with(Patterns.Sort.Real, () => "Real")
 		.with(Patterns.Sort.String, () => "String")
 		.with(Patterns.Sort.Unit, () => "Unit")
 		.with(Patterns.Sort.Row, () => "Row")
@@ -115,6 +120,7 @@ namespace Term {
 					.exhaustive(),
 			)
 			.with(Patterns.Term.Const, () => [term])
+			.with({ ...Patterns.Term.Num, sort: Patterns.Sort.Int }, ({ value }) => [term, Build.num(value, Build.Real)])
 			.with(Patterns.Term.Num, () => [term])
 			.with(Patterns.Term.Bool, () => [term])
 			.with(Patterns.Term.Str, () => [term])

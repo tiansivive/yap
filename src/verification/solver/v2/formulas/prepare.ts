@@ -1,12 +1,12 @@
-// Formula normalization for the v2 solver pipeline.
+// The solver expands assigned predicates and lifts Boolean conditions into the enclosing IVL formula.
 // IVL = Intermediate Verification Language.
 // https://github.com/tiansivive/z-yap/blob/main/zettels/cdcl-t-solver.md
 
 import type * as Horn from "../../../horn";
-import { Substitute } from "../../ivl/substitute";
 import { match, P } from "ts-pattern";
 import { Build } from "../../ivl/build";
 import { Patterns } from "../../ivl/patterns";
+import * as Simplify from "../../ivl/simplify";
 import type { IVL } from "../../ivl/types";
 
 export const OpenPredicate = Symbol("OpenPredicate");
@@ -15,7 +15,7 @@ const reject = (hole: IVL.Hole): never => {
 	throw new Error(`Unsolved predicate ?${hole.kappa}`, { cause: OpenPredicate });
 };
 
-export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): IVL.Formula => {
+export const prepare = (formula: IVL.Formula, assignment?: Horn.Assignment): IVL.Formula => {
 	const visit = (formula: IVL.Formula): IVL.Formula =>
 		match(formula)
 			.with(Patterns.Formula.True, Patterns.Formula.False, f => f)
@@ -25,9 +25,7 @@ export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): I
 			.with(Patterns.Formula.Implies, ({ left, right, origin }) => Build.implies(visit(left), visit(right), origin))
 			.with(Patterns.Formula.Forall, ({ binders, body, triggers: hints, origin }) => Build.forall(binders, visit(body), origin, triggers(hints)))
 			.with(Patterns.Formula.Exists, ({ binders, body, origin }) => Build.exists(binders, visit(body), origin))
-			.with(Patterns.Formula.Atom, ({ op, args, origin }) =>
-				Lift.args(args.map(normalizeTerm), ([left, right]) => Bool.atom(op, [left, right], origin), origin),
-			)
+			.with(Patterns.Formula.Atom, ({ op, args, origin }) => Lift.args(args, lifted => Bool.atom(op, Simplify.Run.terms(lifted), origin), origin))
 			.exhaustive();
 
 	/* Splitting at the containing atom keeps each formula value inside its original binders. */
@@ -40,7 +38,7 @@ export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): I
 						return reject(hole);
 					}
 					const env = new Map([[definition.param.name, hole.arg]]);
-					return Lift.term(Build.prop(Substitute.formula(definition.body, env)), body, origin);
+					return Lift.term(Build.prop(Simplify.Run.formula(definition.body, env)), body, origin);
 				})
 				.with(Patterns.Term.Modal, ({ value }) => Lift.term(value, body, origin))
 				.with(Patterns.Term.Prop, ({ value }) => {
@@ -76,7 +74,7 @@ export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): I
 			.otherwise(hints =>
 				match(hints.filter(({ terms }) => !terms.some(Pending.term)))
 					.with([], () => undefined)
-					.otherwise(safe => safe),
+					.otherwise(safe => safe.map(({ terms }) => ({ terms: Simplify.Run.terms(terms) }))),
 			);
 
 	const Pending = {
@@ -102,12 +100,12 @@ export const normalize = (formula: IVL.Formula, assignment?: Horn.Assignment): I
 
 /* Expressing both Boolean literals through equality to true makes their distinction visible to the solver. */
 const Bool = {
-	atom: (op: IVL.AtomOp, args: [IVL.Term, IVL.Term], origin?: string): IVL.Formula =>
-		match([op, ...args] as const)
+	atom: (op: IVL.AtomOp, [left, right]: readonly IVL.Term[], origin?: string): IVL.Formula =>
+		match([op, left, right] as const)
 			.with([P.union("=", "!="), Patterns.Term.Bool, Patterns.Term.Bool], ([op, l, r]) => Bool.truth((l.value === r.value) === (op === "="), origin))
 			.with([P.union("=", "!="), Patterns.Term.Bool, P._], ([op, l, r]) => Bool.literal(op, r, l.value, origin))
 			.with([P.union("=", "!="), P._, Patterns.Term.Bool], ([op, l, r]) => Bool.literal(op, l, r.value, origin))
-			.otherwise(() => Build.atom(op, args[0], args[1], origin)),
+			.otherwise(() => Build.atom(op, left, right, origin)),
 
 	literal: (op: "=" | "!=", term: IVL.Term, value: boolean, origin?: string): IVL.Formula =>
 		match(value === (op === "="))
@@ -120,37 +118,4 @@ const Bool = {
 			.with(true, () => Build.true_(origin))
 			.with(false, () => Build.false_(origin))
 			.exhaustive(),
-};
-
-const normalizeTerm = (term: IVL.Term): IVL.Term =>
-	match(term)
-		.with(Patterns.Term.Arith, ({ op, args, sort }) => {
-			const left = normalizeTerm(args[0]);
-			const right = normalizeTerm(args[1]);
-			return match([left, right])
-				.with([Patterns.Term.Num, Patterns.Term.Num], ([l, r]) => fold(op, l.value, r.value, sort))
-				.otherwise(() => Build.arith(op, left, right, sort));
-		})
-		.otherwise(t => t);
-
-const fold = (op: IVL.ArithOp, a: string, b: string, sort: IVL.NumSort): IVL.Term => {
-	const left = Number(a);
-	const right = Number(b);
-	return match([Number.isNaN(left), Number.isNaN(right)])
-		.with([false, false], () => result(op, left, right, a, b, sort))
-		.otherwise(() => Build.arith(op, Build.num(a, sort), Build.num(b, sort), sort));
-};
-
-const result = (op: IVL.ArithOp, left: number, right: number, a: string, b: string, sort: IVL.NumSort): IVL.Term => {
-	const value = match(op)
-		.with("+", () => left + right)
-		.with("-", () => left - right)
-		.with("*", () => left * right)
-		.with("/", () => (right !== 0 ? left / right : NaN))
-		.exhaustive();
-
-	return match(Number.isNaN(value))
-		.with(false, () => Build.num(value, sort))
-		.with(true, () => Build.arith(op, Build.num(a, sort), Build.num(b, sort), sort))
-		.exhaustive();
 };

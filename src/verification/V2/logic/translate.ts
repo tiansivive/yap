@@ -270,7 +270,7 @@ export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 			if (!definition) {
 				const entry = ctx.env[EB.lvl2idx(ctx, variable.lvl)];
 				const sort = yield* mkSort(entry.type[2]);
-				return Build.var_(nameAt(yield* names.ask(), variable.lvl), sort, variable.lvl);
+				return Build.var_(nameAt(yield* names.ask(), variable.lvl), sort);
 			}
 			return yield* term(definition);
 		})
@@ -423,15 +423,14 @@ export const scope = function* <A>(name: string, binder: EB.Binder, annotation: 
 	);
 };
 
-type Binding = { local: string } | { witness: string };
-
-export const bindings = function* (binding: Binding, annotation: NF.Value): Verification<Hypothesis[]> {
-	// Only a lexical declaration can be captured by readback. Opening existentials changes the working depth.
-	const ctx = yield* reader.ask();
-	const target = match(binding)
-		.with({ local: P.string }, ({ local }) => ({ name: local, level: ctx.env.length }))
-		.with({ witness: P.string }, ({ witness }) => ({ name: witness }))
-		.exhaustive();
+export const bindings = function* (target: { local: string } | { witness: string }, annotation: NF.Value): Verification<Hypothesis[]> {
+	// Opening an existential adds a witness to the context, so record the local's position before we open its type.
+	const level = (yield* reader.ask()).env.length;
+	const binding = (sort: IVL.Sort): Hypothesis["binding"] =>
+		match(target)
+			.with({ local: P.string }, ({ local }) => ({ tag: "Local" as const, binder: { name: local, sort }, level }))
+			.with({ witness: P.string }, ({ witness }) => ({ tag: "Witness" as const, binder: { name: witness, sort } }))
+			.exhaustive();
 	return yield* open(annotation);
 
 	function* open(type: NF.Value): Verification<Hypothesis[]> {
@@ -444,21 +443,21 @@ export const bindings = function* (binding: Binding, annotation: NF.Value): Veri
 			})
 			.with(NF.View.Sealed(NF.Patterns.Pi), NF.View.Sealed(NF.Patterns.Psi), () => Eff.of<Hypothesis[]>([]))
 			.with(NF.View.Sealed(NF.Patterns.Modal), function* ({ value: { modalities } }) {
-				const sort = yield* mkSort(type);
+				const entry = binding(yield* mkSort(type));
 				const value = NF.Constructors.Rigid((yield* reader.ask()).env.length);
 				const premise = yield* scope(
-					target.name,
-					{ type: "Pi", variable: target.name },
+					entry.binder.name,
+					{ type: "Pi", variable: entry.binder.name },
 					type,
 					(function* () {
 						const applied = yield* NF.reduce(modalities.liquid, value, "Explicit");
 						return yield* formula(applied);
 					})(),
 				);
-				return [{ binder: { ...target, sort }, premise }];
+				return [{ binding: entry, premise }];
 			})
 			.otherwise(function* () {
-				return [{ binder: { ...target, sort: yield* mkSort(type) } }];
+				return [{ binding: binding(yield* mkSort(type)) }];
 			});
 	}
 };
@@ -467,7 +466,10 @@ export const quantify = function* ([entry, ...rest]: Hypothesis[], goal: IVL.For
 	if (!entry) {
 		return goal;
 	}
-	const { binder, premise } = entry;
+	const {
+		binding: { binder },
+		premise,
+	} = entry;
 	const body = yield* quantify(rest, goal);
 	return yield* obligations.record(`quantify:${binder.name}`, Build.forall([binder], premise ? Build.implies(premise, body) : body), {
 		description: `Quantifying ${premise ? "refined" : "over"} ${binder.name}`,

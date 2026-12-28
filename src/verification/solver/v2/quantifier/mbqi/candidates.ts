@@ -10,7 +10,7 @@ import type { Universe } from "./universe";
 import * as UniverseOps from "./universe";
 
 export const enumerate = (binders: IVL.Binder[], universe: Universe): Candidate[] => {
-	const domains = binders.map(b => ({ name: b.name, terms: universe.get(UniverseOps.sort(b.sort)) ?? [] }));
+	const domains = binders.map(b => ({ name: b.name, terms: UniverseOps.domain(universe, b.sort) }));
 	return match(domains.some(d => d.terms.length === 0))
 		.with(true, () => [])
 		.with(false, () => cartesian(domains, new Map()))

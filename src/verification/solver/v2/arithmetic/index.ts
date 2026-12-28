@@ -1,5 +1,5 @@
-export { Rational } from "./rational";
-export type { Rational as RationalNumber } from "./rational";
+export { Rational } from "../../rational";
+export type { Rational as RationalNumber } from "../../rational";
 
 export { Normalize, Linear, Constraint } from "./normalize";
 export type { Constraint as LinearConstraint } from "./normalize";

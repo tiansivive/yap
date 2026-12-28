@@ -6,7 +6,7 @@ import * as E from "fp-ts/Either";
 import { match } from "ts-pattern";
 import type { Conflict, Literal } from "../cdcl";
 import type { Constraint, Linear } from "./normalize";
-import { Rational } from "./rational";
+import { Rational } from "../../rational";
 import { Bound, Simplex, type Tableau } from "./simplex";
 
 const Patterns = {

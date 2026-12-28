@@ -75,7 +75,7 @@ export type Env = {
 
 export type Problem = {
 	original: IVL.Formula;
-	normalized?: IVL.Formula;
+	prepared?: IVL.Formula;
 	skolemized?: IVL.Formula;
 };
 

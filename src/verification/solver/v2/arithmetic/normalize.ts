@@ -10,7 +10,7 @@ import { Patterns } from "../../ivl/patterns";
 import type { IVL } from "../../ivl/types";
 import type * as Encoding from "../encoding";
 import * as Key from "../encoding/keys";
-import { Rational } from "./rational";
+import { Rational } from "../../rational";
 
 export const Normalize = {
 	atom: (atom: Encoding.Atom.T): Normalize.Result =>
@@ -74,7 +74,7 @@ export namespace Linear {
 
 	export const from = (term: IVL.Term): O.Option<Expr> =>
 		match(term)
-			.with(Patterns.Term.Num, ({ value }) => O.some(constant(Rational.from(Number(value)))))
+			.with(Patterns.Term.Num, ({ value }) => pipe(Rational.parse(value), O.fromNullable, O.map(constant)))
 			.with(Patterns.Term.Var, ({ name }) => O.some(variable(name)))
 			.with(Patterns.Term.Const, ({ name }) => O.some(variable(name)))
 			.with(Patterns.Term.Arith, ({ op, args }) => Arith.from(op, args[0], args[1]))
