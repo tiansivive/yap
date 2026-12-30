@@ -5,9 +5,21 @@ import { match } from "ts-pattern";
 import * as Eff from "@yap/utils/effects";
 import { elaborateModule } from "../../elaboration/__tests__/module";
 import { VerificationServiceV2 } from "../V2/service";
+import { Build, Print } from "../solver/ivl";
 import { Validity } from "../validity";
 
 describe("Verification scope", () => {
+	it("infers 5 < n while retaining the literal equality in the original VC", () => {
+		const { vc, assignment, validity } = verify(String.raw`let f = \n -> (5 : Num [| \v -> v < n |]);`);
+		const input = [...assignment.values()].find(p => p.param.sort.tag === "Real");
+		assert(input);
+
+		expect(Print.formula(vc)).toMatch(/\(= \S+ 5\)/);
+		expect(Validity.check(vc).tag).toBe("unknown");
+		expect(input.body).toEqual(Build.atom("<", Build.num(5, Build.Real), Build.var_(input.param.name, Build.Real)));
+		expect(validity.tag).toBe("valid");
+	});
+
 	it.each([
 		[1, "valid"],
 		[0, "invalid"],

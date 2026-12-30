@@ -7,6 +7,26 @@ const outer = { tag: "Local", binder: { name: "x", sort: Build.Int }, level: 0 }
 const scope = { bindings: [outer, witness("y")], assumptions: [] };
 
 describe("One-point simplification", () => {
+	it("uses an equality on the result to simplify the argument's guard and goal", () => {
+		const bindings = [witness("x"), witness("r")];
+		const guards = [{ formula: DSL.lt(x, int(8)) }, { formula: eq(x, int(5)) }];
+		const goal = gt(x, int(0));
+		expect(simplify({ bindings, assumptions: [], guards, goal })).toEqual({ guards: [{ formula: DSL.T }], goal: DSL.T });
+	});
+
+	it("retains the dependence of y on x in a child that assumes a predicate of x", () => {
+		const bindings = [witness("x"), witness("y")];
+		const guards = [{ formula: eq(x, int(5)) }, { formula: eq(y, add(x, int(1))) }];
+		const goal = gt(y, int(3));
+		const parent = { bindings, guards, assumptions: [], goal };
+		const assumptions = [{ kappa: 1, param: bindings[0].binder, createdAt: 0 }];
+		const child = { ...parent, bindings: bindings.concat(witness("r")), assumptions };
+
+		expect(simplify(parent)).toEqual({ guards: [], goal: DSL.T });
+		expect(simplify(child)).toEqual({ guards: [{ formula: eq(x, int(5)) }], goal: gt(add(x, int(1)), int(3)) });
+		expect(simplify(parent)).toEqual({ guards: [], goal: DSL.T });
+	});
+
 	it("preserves decimal equality when a real witness becomes concrete", () => {
 		const real = (value: string) => Build.num(value, Build.Real);
 		const v = Build.var_("v", Build.Real);
