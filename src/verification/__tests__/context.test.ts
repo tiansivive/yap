@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { Build, DSL } from "../solver/ivl";
-import { empty, extend, lookup, type Hypothesis } from "../solver/ivl/context";
+import { DSL } from "../solver/ivl";
+import { extend, lookup } from "../solver/ivl/context";
+import { context, hole, solve, witness } from "./constraints";
 
 const { x, y, int, eq, gt } = DSL;
 
 describe("Logical levels", () => {
 	it("retains the argument declaration when the result fixes its value", () => {
-		const argument: Hypothesis = { binding: { tag: "Witness", binder: { name: "x", sort: Build.Int } }, premise: gt(x, int(0)) };
-		const result: Hypothesis = { binding: { tag: "Witness", binder: { name: "y", sort: Build.Int } }, premise: eq(x, int(5)) };
-		const outer = extend(empty, argument, () => 0);
+		const argument = witness("x", gt(x, int(0)));
+		const result = witness("y", eq(x, int(5)));
+		const outer = context(argument);
 		const inner = extend(outer, result, () => 0);
 
 		expect(lookup(outer, argument.binding.binder)).toEqual({ binding: argument.binding, level: 0 });
@@ -20,15 +21,15 @@ describe("Logical levels", () => {
 		expect(lookup(inner, result.binding.binder)).toEqual({ binding: result.binding, level: 1 });
 	});
 
-	it("resolves aliases in either orientation to the inner witness", () => {
-		const argument: Hypothesis = { binding: { tag: "Witness", binder: { name: "x", sort: Build.Int } } };
-		const outer = extend(empty, argument, () => 0);
-		const binding = { tag: "Witness", binder: { name: "y", sort: Build.Int } } as const;
-		const left = extend(outer, { binding, premise: eq(x, y) }, () => 0);
-		const right = extend(outer, { binding, premise: eq(y, x) }, () => 0);
-		const definition = { tag: "Definition", name: "y", rhs: x };
+	it.each([eq(x, y), eq(y, x)])("resolves aliases in either orientation to the inner witness ($#)", premise => {
+		const inner = witness("y", premise);
+		const scope = context(witness("x"), inner);
+		expect(lookup(scope, inner.binding.binder)?.role).toEqual({ tag: "Definition", name: "y", rhs: x });
+	});
 
-		expect(lookup(left, binding.binder)?.role).toEqual(definition);
-		expect(lookup(right, binding.binder)?.role).toEqual(definition);
+	it.each([hole(2, y), eq(y, int(5))])("keeps a reference outside its scope unresolved when a later binder has the same name ($#)", premise => {
+		const valid = { context: context(witness("x", hole(1, x))), goal: gt(x, int(0)) };
+		const invalid = { context: context(witness("x", premise), witness("y")), goal: gt(y, int(0)) };
+		expect(solve([valid, invalid]).size).toBe(0);
 	});
 });

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { Build, DSL } from "../solver/ivl";
-import { extend } from "../solver/ivl/context";
 import { context, hole, local, simplify, witness } from "./constraints";
 
 const { a, b, x, y, add, mul, int, eq, gt, lt, and } = DSL;
@@ -13,20 +12,6 @@ describe("One-point simplification", () => {
 			guards: [{ owner: argument.binding, formula: DSL.T }],
 			goal: DSL.T,
 		});
-	});
-
-	it("retains the dependence of y on x in a child that assumes a predicate of x", () => {
-		const argument = witness("x", eq(x, int(5)));
-		const parent = context(argument, witness("y", eq(y, add(x, int(1)))));
-		const child = extend(parent, witness("r", hole(1, x)), () => 0);
-		const goal = gt(y, int(3));
-
-		expect(simplify({ context: parent, goal })).toEqual({ guards: [], goal: DSL.T });
-		expect(simplify({ context: child, goal })).toEqual({
-			guards: [{ owner: argument.binding, formula: eq(x, int(5)) }],
-			goal: gt(add(x, int(1)), int(3)),
-		});
-		expect(simplify({ context: parent, goal })).toEqual({ guards: [], goal: DSL.T });
 	});
 
 	it("preserves decimal equality when a real witness becomes concrete", () => {
@@ -86,6 +71,16 @@ describe("One-point simplification", () => {
 		expect(simplify({ context: scope, goal: gt(y, int(1)) })).toEqual({
 			guards: [{ owner: outer.binding, formula: eq(x, int(3)) }],
 			goal: gt(x, int(1)),
+		});
+	});
+
+	it("consumes only the first occurrence of a shared equality", () => {
+		const equality = eq(x, int(5), "shared");
+		const result = witness("r", equality);
+		const scope = context(witness("x", equality), result);
+		expect(simplify({ context: scope, goal: gt(x, int(0)) })).toEqual({
+			guards: [{ owner: result.binding, formula: Build.true_("shared") }],
+			goal: DSL.T,
 		});
 	});
 

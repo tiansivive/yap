@@ -8,6 +8,7 @@ import { defaultContext } from "@yap/shared/lib/constants";
 import * as Eff from "@yap/utils/effects";
 import { elaborateModule } from "../../elaboration/__tests__/module";
 import { run, VC } from "../V2/effects";
+import { infer } from "../V2/infer";
 import { VerificationServiceV2 } from "../V2/service";
 import * as Horn from "../horn";
 import { Build, DSL } from "../solver/ivl";
@@ -22,6 +23,9 @@ let relay = \key -> fetch key;
 let localRelay = \key -> { let unused: Num = unused; return fetch key; };
 let declared: String -> Num = \key -> fetch key;
 let withConfig: (get: String -> Num) -> Num = \get -> get "config";
+let weaken:
+    (f: (x: Num [| \z -> z < 8 |]) -> Num [| \r -> x == 5 |]) ->
+        (x: Num [| \z -> z < 8 |]) -> Num [| \r -> x > 0 |] = \f -> f;
 `;
 
 describe("Deferred verification constraints", () => {
@@ -49,6 +53,57 @@ describe("Deferred verification constraints", () => {
 		const { answer, constraints } = VerificationServiceV2().subtype(NF.Constructors.Atom("Num"), NF.Constructors.Atom("String"), defaultContext, Metas.empty);
 		expect(answer).toEqual(Build.false_());
 		expect(constraints).toEqual([]);
+	});
+
+	it("uses the argument equality from the result refinement of weaken", () => {
+		const { constraints } = verify("weaken");
+		const result = constraints.find(c => c.goal.tag === "Atom" && c.goal.op === ">");
+		assert(result && result.context.tag === "Extend");
+		const argument = result.context.parent;
+		assert(argument.tag === "Extend");
+		const { name, sort } = argument.hypothesis.binding.binder;
+		const x = Build.var_(name, sort);
+		expect(argument.hypothesis.premise).toEqual(DSL.lt(x, Build.num(8, Build.Real)));
+		expect(result.context.hypothesis.premise).toEqual(DSL.eq(x, Build.num(5, Build.Real)));
+		expect(simplify(result)).toEqual({ guards: [{ owner: argument.hypothesis.binding, formula: DSL.T }], goal: DSL.T });
+	});
+
+	it("checks a nested binding under the outer guard while its predicate remains open", () => {
+		const { answer } = run(defaultContext, Metas.empty, function* () {
+			const kappa = yield* EB.Liquid.hole(NF.Constructors.Atom("Num"));
+			const premise = DSL.and(hole(kappa.val, DSL.x), DSL.eq(DSL.x, DSL.int(5)));
+			const body = infer(Eff.of({ vc: DSL.gt(DSL.x, DSL.int(0)) }));
+			return yield* VC.extend([witness("x", premise)], body);
+		});
+		assert(!Eff.failed(answer));
+		expect(answer.validity.tag).toBe("valid");
+		expect(answer.assignment.size).toBe(0);
+	});
+
+	it("restores the parent context after a result refinement uses its argument as a parameter", () => {
+		const { x, y, int, gt, eq, add } = DSL;
+		const argument = witness("x", eq(x, int(5)));
+		const dependent = witness("y", eq(y, add(x, int(1))));
+		const goal = gt(y, int(3));
+		const { constraints } = run(defaultContext, Metas.empty, function* () {
+			const kappa = yield* EB.Liquid.hole(NF.Constructors.Atom("Num"));
+			const result = witness("r", hole(kappa.val, x));
+			function* body() {
+				yield* VC.require(goal);
+				yield* VC.extend([result], VC.require(goal));
+				yield* VC.require(goal);
+			}
+			return yield* VC.extend([argument, dependent], body());
+		});
+		const [before, child, after] = constraints;
+		assert(child.context.tag === "Extend");
+		expect(child.context.parent).toBe(before.context);
+		expect(after.context).toBe(before.context);
+		expect(constraints.map(simplify)).toEqual([
+			{ guards: [], goal: DSL.T },
+			{ guards: [{ owner: argument.binding, formula: eq(x, int(5)) }], goal: gt(add(x, int(1)), int(3)) },
+			{ guards: [], goal: DSL.T },
+		]);
 	});
 
 	it("resolves the literal argument of withConfig and keeps the independent state obligation", () => {
