@@ -11,11 +11,11 @@ import fp from "lodash/fp";
 import { isEqual, isEqualWith, isObject, omit } from "lodash";
 import { isMatching, match } from "ts-pattern";
 import { Build, Patterns, type IVL } from "./solver/ivl";
-import { Assumed, Positive, lookup, type Assumption, type Context } from "./solver/ivl/context";
+import { Assumed, Positive, lookup, type Assumption, type Constraint, type Context } from "./solver/ivl/context";
 import { concrete, sameBinder } from "./solver/ivl/scope";
 import * as Simplify from "./solver/ivl/simplify";
 
-export { Assumed, Positive };
+export type { Constraint };
 const Alias = { tag: "Atom", op: "=", args: [Patterns.Term.Var, Patterns.Term.Var] } as const;
 
 export function* solve(constraints: readonly Constraint[]): Eff.Eff<never, Assignment> {
@@ -27,7 +27,6 @@ export function* solve(constraints: readonly Constraint[]): Eff.Eff<never, Assig
 	return new Map(entries.flat());
 }
 
-export type Constraint = { context: Context; goal: IVL.Formula };
 export type Predicate = { param: IVL.Binder; body: IVL.Formula; captures: ReadonlyMap<string, number> };
 export type Assignment = ReadonlyMap<IVL.Kappa, Predicate>;
 
@@ -46,23 +45,21 @@ function classify(context: Context, implication: Simplify.Implication): O.Option
 		return O.some([]);
 	}
 	const scope = concrete(v => !!lookup(context, v));
-	const { assumptions: candidates } = context;
-	const definitions: Definition[] = candidates.map(({ kappa, param }) => ({
+	const definitions: Definition[] = context.assumptions.map(({ kappa, param }) => ({
 		tag: "Definition",
 		kappa,
 		predicate: { param, body: Build.true_(), captures: RM.empty },
 	}));
-	const wellScoped = !context.issue && guards.every(scope.formula);
-	const open = (): Use[] => candidates.map(({ kappa }) => ({ tag: "Open", kappa }));
+	const open = (): Use[] => context.assumptions.map(({ kappa }) => ({ tag: "Open", kappa }));
 
 	return match(goal)
 		.with(Patterns.Formula.True, () => O.some(definitions))
 		.when(
-			() => !wellScoped,
+			() => !!context.issue || !guards.every(concrete(() => true).formula),
 			() => O.none,
 		)
 		.when(
-			g => discharged(g, guards, candidates),
+			g => discharged(g, guards, context.assumptions),
 			() => O.some(definitions),
 		)
 		.with(Positive, ({ args: [hole] }): O.Option<Use[]> => (scope.term(hole.arg) ? O.some<Use[]>([...open(), { tag: "Goal", kappa: hole.kappa }]) : O.none))

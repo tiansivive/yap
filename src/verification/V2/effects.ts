@@ -6,8 +6,7 @@ import * as M from "@yap/elaboration/shared/effects";
 import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
 import { getMonoid } from "fp-ts/Array";
-import type * as Horn from "../horn";
-import * as Context from "../solver/ivl/context";
+import { type Constraint, type Context, type Hypothesis, conjuncts, empty, extend } from "../solver/ivl/context";
 import type { IVL } from "../solver/ivl/types";
 import type { Obligation } from "./types";
 import { P } from "ts-pattern";
@@ -170,18 +169,18 @@ export const names = Eff.reader<ReadonlyMap<number, string>, "VC.Names">("VC.Nam
 export const state = Eff.reader<NF.Value, "VC.State">("VC.State");
 export const definitions = Eff.reader<ReadonlyMap<number, NF.Value>, "VC.Definitions">("VC.Definitions");
 
-export const hypotheses = Eff.reader<Context.Context, "VC.Hypotheses">("VC.Hypotheses");
-export const constraints = Eff.writer(getMonoid<Horn.Constraint>());
+export const hypotheses = Eff.reader<Context, "VC.Hypotheses">("VC.Hypotheses");
+export const constraints = Eff.writer(getMonoid<Constraint>());
 
 export const VC = {
-	extend: function* <A>(entries: readonly Context.Hypothesis[], body: Verification<A>): Verification<A> {
+	extend: function* <A>(entries: readonly Hypothesis[], body: Verification<A>): Verification<A> {
 		const registry = yield* Metas.registry.get();
 		const createdAt = (kappa: IVL.Kappa) => Metas.entry(registry, kappa).meta.lvl;
-		return yield* hypotheses.local(parent => entries.reduce((scope, entry) => Context.extend(scope, entry, createdAt), parent), body);
+		return yield* hypotheses.local(parent => entries.reduce((scope, entry) => extend(scope, entry, createdAt), parent), body);
 	},
 	require: function* (goal: IVL.Formula): Verification<IVL.Formula> {
 		const context = yield* hypotheses.ask();
-		yield* constraints.tell(Context.conjuncts(goal).map(part => ({ context, goal: part })));
+		yield* constraints.tell(conjuncts(goal).map(part => ({ context, goal: part })));
 		return goal;
 	},
 };
@@ -264,7 +263,7 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		logger.handlers(options.logging ?? false),
 		obligations.handlers(),
 		constraints.handlers(),
-		hypotheses.handlers(Context.empty),
+		hypotheses.handlers(empty),
 		supply.handlers(),
 		names.handlers(new Map()),
 		state.handlers(options.state ?? NF.Constructors.Neutral("Sealed", NF.Constructors.External(State.heads.empty, context.ffi[State.heads.empty]))),

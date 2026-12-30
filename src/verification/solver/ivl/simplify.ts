@@ -9,7 +9,7 @@ import { match } from "ts-pattern";
 import * as Arithmetic from "./arithmetic";
 import { Build } from "./build";
 import { Patterns } from "./patterns";
-import * as Context from "./context";
+import { type Constraint, type Context, type Definition, type Guard, guards, lookup } from "./context";
 import { open } from "./scope";
 import type { IVL } from "./types";
 
@@ -17,22 +17,24 @@ type Bindings = ReadonlyMap<string, IVL.Term>;
 export const env = Eff.reader<Bindings, "IVL.Env">("IVL.Env");
 type Simplification<A> = Eff.Eff<Eff.Actions<typeof env>, A>;
 
-export type Implication = { guards: readonly Context.Guard[]; goal: IVL.Formula };
+export type Implication = { guards: readonly Guard[]; goal: IVL.Formula };
 
-export function* implication({ context, goal }: { context: Context.Context; goal: IVL.Formula }): Simplification<Implication> {
-	const guards = [...Context.guards(context)];
+export function* implication({ context, goal }: Constraint): Simplification<Implication> {
+	const premises = [...guards(context)];
 	// A row or nested quantifier can still contain the witness after we remove its equality.
-	if (context.issue || !open(v => !!Context.lookup(context, v)).formula(goal)) {
-		return { guards, goal };
+	if (context.issue || !open(v => !!lookup(context, v)).formula(goal)) {
+		return { guards: premises, goal };
 	}
 
-	const remaining = guards.filter(({ definition }) => !definition || context.variables.get(definition.name)?.role !== definition);
+	// If a child assumes κ(x), Horn needs x as its parameter. Its original
+	// equality then stays in the implication as a condition on x.
+	const remaining = premises.filter(({ definition }) => !definition || context.variables.get(definition.name)?.role !== definition);
 	return yield* onePoint(context, context.variables, conclude(remaining, goal));
 }
 
 // Each parent wraps its child's computation. For x = 5 and y = x + 1,
 // this puts x in the Reader before we evaluate the expression for y.
-function onePoint(scope: Context.Context, variables: Context.Context["variables"], body: Simplification<Implication>): Simplification<Implication> {
+function onePoint(scope: Context, variables: Context["variables"], body: Simplification<Implication>): Simplification<Implication> {
 	if (scope.tag === "Empty") {
 		return body;
 	}
@@ -40,13 +42,13 @@ function onePoint(scope: Context.Context, variables: Context.Context["variables"
 	return onePoint(scope.parent, variables, role?.tag === "Definition" ? bind(role, body) : body);
 }
 
-function* bind({ name, rhs }: Context.Definition, body: Simplification<Implication>) {
+function* bind({ name, rhs }: Definition, body: Simplification<Implication>) {
 	const value = yield* term(rhs);
 	return yield* env.local(RM.upsertAt(S.Eq)(name, value), body);
 }
 
-function* conclude(guards: readonly Context.Guard[], goal: IVL.Formula) {
-	const premises = yield* Eff.traverse(guards, function* ({ owner, formula: premise }) {
+function* conclude(remaining: readonly Guard[], goal: IVL.Formula) {
+	const premises = yield* Eff.traverse(remaining, function* ({ owner, formula: premise }) {
 		return { owner, formula: yield* formula(premise) };
 	});
 	return { guards: premises, goal: yield* formula(goal) };

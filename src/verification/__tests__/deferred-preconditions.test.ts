@@ -10,9 +10,8 @@ import { elaborateModule } from "../../elaboration/__tests__/module";
 import { run, VC } from "../V2/effects";
 import { infer } from "../V2/infer";
 import { VerificationServiceV2 } from "../V2/service";
-import * as Horn from "../horn";
 import { Build, DSL } from "../solver/ivl";
-import { guards } from "../solver/ivl/context";
+import { Assumed, Positive, guards } from "../solver/ivl/context";
 import { Validity } from "../validity";
 import { hole, simplify, solve, witness } from "./constraints";
 
@@ -108,10 +107,10 @@ describe("Deferred verification constraints", () => {
 
 	it("resolves the literal argument of withConfig and keeps the independent state obligation", () => {
 		const { constraints } = verify("withConfig");
-		const calls = constraints.filter(c => isMatching(Horn.Positive, c.goal));
+		const calls = constraints.filter(c => isMatching(Positive, c.goal));
 		expect(calls).toHaveLength(2);
 		const [state, key] = calls;
-		assert(isMatching(Horn.Assumed, state.goal) && isMatching(Horn.Assumed, key.goal));
+		assert(isMatching(Assumed, state.goal) && isMatching(Assumed, key.goal));
 		const [hole] = key.goal.args;
 		expect(state.goal.args[0].arg.sort).toEqual(Build.uninterpreted("State"));
 		expect(state.goal.args[0].kappa).not.toBe(hole.kappa);

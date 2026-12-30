@@ -11,16 +11,19 @@ import { type Binding, open, sameBinder } from "./scope";
 import type { IVL } from "./types";
 
 export type Hypothesis = { binding: Binding; premise?: IVL.Formula };
-export type Context = {
+export type Constraint = { context: Context; goal: IVL.Formula };
+export type Context = (Environment & { tag: "Empty" }) | Extension;
+type Extension = Environment & { tag: "Extend"; parent: Context; hypothesis: Hypothesis; guards: readonly Premise[] };
+type Environment = {
 	variables: ReadonlyMap<string, Declaration>;
 	assumptions: readonly Assumption[];
 	issue?: "Duplicate binder" | "Unresolved parameter" | "Unsupported guard";
-} & ({ tag: "Empty" } | Extension);
+};
 
-type Extension = { tag: "Extend"; parent: Context; hypothesis: Hypothesis; guards: readonly Guard[] };
 type Declaration = { binding: Binding; level: number; role?: Definition | { tag: "Parameter" } };
 export type Definition = { tag: "Definition"; name: string; rhs: IVL.Term };
-export type Guard = { owner: Binding; formula: IVL.Formula; definition?: Definition };
+export type Guard = { owner: Binding; formula: IVL.Formula };
+type Premise = Guard & { definition?: Definition };
 export type Assumption = { owner: Binding; kappa: IVL.Kappa; param: IVL.Binder; createdAt: number };
 
 export const empty: Context = { tag: "Empty", variables: RM.empty, assumptions: [] };
@@ -29,7 +32,7 @@ export function extend(parent: Context, hypothesis: Hypothesis, createdAt: (kapp
 	const { binding, premise } = hypothesis;
 	const declaration = { binding, level: parent.variables.size };
 	const name = binding.binder.name;
-	const child: Context & Extension = {
+	const child: Extension = {
 		tag: "Extend",
 		parent,
 		hypothesis,
@@ -38,7 +41,7 @@ export function extend(parent: Context, hypothesis: Hypothesis, createdAt: (kapp
 		assumptions: parent.assumptions,
 		issue: parent.variables.has(name) ? "Duplicate binder" : parent.issue,
 	};
-	return premise ? conjuncts(premise).reduce<Context & Extension>((scope, part) => introduce(scope, part, createdAt), child) : child;
+	return premise ? conjuncts(premise).reduce<Extension>((scope, part) => introduce(scope, part, createdAt), child) : child;
 }
 
 export function lookup(context: Context, variable: IVL.Binder) {
@@ -46,7 +49,7 @@ export function lookup(context: Context, variable: IVL.Binder) {
 	return entry && sameBinder(entry.binding.binder, variable) ? entry : undefined;
 }
 
-export function* guards(context: Context): Generator<Guard> {
+export function* guards(context: Context): Generator<Premise> {
 	if (context.tag === "Extend") {
 		yield* guards(context.parent);
 		yield* context.guards;
@@ -62,7 +65,7 @@ export function conjuncts(formula: IVL.Formula, inherited?: string): IVL.Formula
 export const Positive = { tag: "Atom", op: "=", args: [Patterns.Term.Hole, { tag: "Bool", value: true }] } as const;
 export const Assumed = { ...Positive, args: [{ ...Patterns.Term.Hole, arg: Patterns.Term.Var }, Positive.args[1]] } as const;
 
-function introduce(context: Context & Extension, formula: IVL.Formula, createdAt: (kappa: IVL.Kappa) => number): Context & Extension {
+function introduce(context: Extension, formula: IVL.Formula, createdAt: (kappa: IVL.Kappa) => number): Extension {
 	const owner = context.hypothesis.binding;
 	return match(formula)
 		.with(Patterns.Formula.True, () => context)
@@ -78,7 +81,7 @@ function introduce(context: Context & Extension, formula: IVL.Formula, createdAt
 		.otherwise(() => guard(context, { owner, formula }));
 }
 
-function guard(context: Context & Extension, premise: Guard): Context & Extension {
+function guard(context: Extension, premise: Guard): Extension {
 	if (!open(v => !!lookup(context, v)).formula(premise.formula)) {
 		return { ...context, issue: "Unsupported guard", guards: context.guards.concat(premise) };
 	}
@@ -95,8 +98,8 @@ function guard(context: Context & Extension, premise: Guard): Context & Extensio
 	return { ...context, variables, guards };
 }
 
-// A result refinement can fix an argument x. The expression for x may use
-// exactly the variables that were in scope when x was introduced.
+// In ∀x. ∀r. x = 5, the premise on r fixes x. In x = r + 1, substituting
+// for x would introduce r into expressions outside the scope of r.
 function definition(context: Context, left: IVL.Term, rhs: IVL.Term) {
 	if (!isMatching(Patterns.Term.Var, left)) {
 		return undefined;
