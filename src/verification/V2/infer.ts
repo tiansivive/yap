@@ -3,6 +3,7 @@ import * as Eff from "@yap/utils/effects";
 import * as Horn from "../horn";
 import { Validity } from "../validity";
 import { Build } from "../solver/ivl";
+import * as Context from "../solver/ivl/context";
 import { constraints, hypotheses, reader, type Verification } from "./effects";
 import { readback } from "./logic/readback";
 import type { VerificationArtefacts } from "./types";
@@ -14,10 +15,11 @@ export function* infer(program: Verification<VerificationArtefacts>): Verificati
 	const initial = yield* Metas.registry.get();
 	const [result, clauses] = yield* constraints.listen(program);
 	const assignment = yield* Horn.solve(clauses);
-	const { bindings, guards } = yield* hypotheses.ask();
+	const context = yield* hypotheses.ask();
+	const guards = [...Context.guards(context)];
 	const vc = guards.length
 		? Build.forall(
-				bindings.map(b => b.binder),
+				Array.from(context.variables.values(), d => d.binding.binder),
 				Build.implies(Build.and(...guards.map(g => g.formula)), result.vc),
 			)
 		: result.vc;

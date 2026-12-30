@@ -1,7 +1,7 @@
 // Check the variable scope of quantifier-free IVL (Intermediate Verification Language).
 // https://github.com/tiansivive/z-yap/blob/main/zettels/refinement-inference.md
 
-import { isEqual, uniqBy } from "lodash";
+import { isEqual } from "lodash";
 import { match } from "ts-pattern";
 import { Patterns } from "./patterns";
 import type { IVL } from "./types";
@@ -42,8 +42,4 @@ function scoped(accepts: (reference: Reference) => boolean) {
 	}
 }
 
-export const boundBy = (bindings: readonly Binding[]) => (v: IVL.Binder) => bindings.some(({ binder }) => sameBinder(binder, v));
-
 export const sameBinder = (a: IVL.Binder, b: IVL.Binder) => a.name === b.name && isEqual(a.sort, b.sort);
-
-export const distinct = (bindings: readonly Binding[]) => uniqBy(bindings, b => b.binder.name).length === bindings.length;

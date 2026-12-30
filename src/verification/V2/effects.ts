@@ -5,14 +5,12 @@ import * as M from "@yap/elaboration/shared/effects";
 
 import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
-import { getMonoid, partitionMap } from "fp-ts/Array";
-import * as E from "fp-ts/Either";
-import * as Horn from "../horn";
-import { Patterns } from "../solver/ivl/patterns";
-import type { Binding } from "../solver/ivl/scope";
+import { getMonoid } from "fp-ts/Array";
+import type * as Horn from "../horn";
+import * as Context from "../solver/ivl/context";
 import type { IVL } from "../solver/ivl/types";
 import type { Obligation } from "./types";
-import { match, P } from "ts-pattern";
+import { P } from "ts-pattern";
 
 /*
  * The verification row. Metacontext state solutions, reader
@@ -172,47 +170,21 @@ export const names = Eff.reader<ReadonlyMap<number, string>, "VC.Names">("VC.Nam
 export const state = Eff.reader<NF.Value, "VC.State">("VC.State");
 export const definitions = Eff.reader<ReadonlyMap<number, NF.Value>, "VC.Definitions">("VC.Definitions");
 
-export const hypotheses = Eff.reader<Horn.Scope, "VC.Hypotheses">("VC.Hypotheses");
+export const hypotheses = Eff.reader<Context.Context, "VC.Hypotheses">("VC.Hypotheses");
 export const constraints = Eff.writer(getMonoid<Horn.Constraint>());
 
-export type Hypothesis = { binding: Binding; premise?: IVL.Formula };
-
-const classify = (guard: Horn.Guard): E.Either<Horn.Guard, Horn.Assumption> =>
-	match(guard.formula)
-		.with(Horn.Assumed, ({ args: [{ kappa, arg }] }) => {
-			const { tag: _, ...param } = arg;
-			return E.right({ kappa, param });
-		})
-		.otherwise(() => E.left(guard));
-
 export const VC = {
-	extend:
-		(...entries: Hypothesis[]) =>
-		(scope: Horn.Scope): Horn.Scope => {
-			const premises = entries.flatMap(({ binding, premise }) => {
-				const declaredBy = binding.tag === "Local" ? binding.binder : undefined;
-				return premise ? conjuncts(premise).map(formula => ({ formula, declaredBy })) : [];
-			});
-			const { left: guards, right: assumptions } = partitionMap(classify)(premises.filter(p => p.formula.tag !== "True"));
-			return {
-				bindings: scope.bindings.concat(entries.map(entry => entry.binding)),
-				assumptions: scope.assumptions.concat(assumptions),
-				guards: scope.guards.concat(guards),
-			};
-		},
-	require: function* (goal: IVL.Formula): Verification<IVL.Formula> {
-		const scope = yield* hypotheses.ask();
+	extend: function* <A>(entries: readonly Context.Hypothesis[], body: Verification<A>): Verification<A> {
 		const registry = yield* Metas.registry.get();
-		const assumptions = scope.assumptions.map(a => ({ ...a, createdAt: Metas.lookup(registry, a.kappa)?.meta.lvl ?? 0 }));
-		yield* constraints.tell(conjuncts(goal).map(part => ({ ...scope, assumptions, goal: part })));
+		const createdAt = (kappa: IVL.Kappa) => Metas.entry(registry, kappa).meta.lvl;
+		return yield* hypotheses.local(parent => entries.reduce((scope, entry) => Context.extend(scope, entry, createdAt), parent), body);
+	},
+	require: function* (goal: IVL.Formula): Verification<IVL.Formula> {
+		const context = yield* hypotheses.ask();
+		yield* constraints.tell(Context.conjuncts(goal).map(part => ({ context, goal: part })));
 		return goal;
 	},
 };
-
-const conjuncts = (formula: IVL.Formula, inherited?: string): IVL.Formula[] =>
-	match(formula)
-		.with(Patterns.Formula.And, ({ values, origin }) => values.flatMap(value => conjuncts(value, origin ?? inherited)))
-		.otherwise(f => [f.origin === undefined && inherited !== undefined ? { ...f, origin: inherited } : f]);
 
 const heads = { empty: "$empty", insert: "$insert" } as const;
 
@@ -292,7 +264,7 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		logger.handlers(options.logging ?? false),
 		obligations.handlers(),
 		constraints.handlers(),
-		hypotheses.handlers({ bindings: [], assumptions: [], guards: [] }),
+		hypotheses.handlers(Context.empty),
 		supply.handlers(),
 		names.handlers(new Map()),
 		state.handlers(options.state ?? NF.Constructors.Neutral("Sealed", NF.Constructors.External(State.heads.empty, context.ffi[State.heads.empty]))),

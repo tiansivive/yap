@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import * as Eff from "@yap/utils/effects";
 import { elaborateModule } from "../../elaboration/__tests__/module";
 import { VerificationServiceV2 } from "../V2/service";
+import { guards } from "../solver/ivl/context";
 import { Validity } from "../validity";
 
 describe("Branch contracts", () => {
@@ -33,12 +34,12 @@ describe("Branch contracts", () => {
 		assert(!Eff.failed(answer));
 
 		const input = { tag: "Hole", arg: { tag: "Var", sort: { tag: "String" } } } as const;
-		const uses = constraints.flatMap(({ guards, goal }) => {
+		const uses = constraints.flatMap(({ context, goal }) => {
 			if (!isMatching({ tag: "Atom", op: "=", args: [input, { tag: "Bool", value: true }] }, goal)) {
 				return [];
 			}
 			const [hole] = goal.args;
-			return [{ hole, guards: guards.map(g => g.formula) }];
+			return [{ hole, guards: Array.from(guards(context), g => g.formula) }];
 		});
 		expect(uses).toHaveLength(2);
 		expect(uses[0].hole.kappa).toBe(uses[1].hole.kappa);

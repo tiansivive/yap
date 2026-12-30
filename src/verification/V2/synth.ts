@@ -11,7 +11,7 @@ import { primopMapping, PrimOps } from "@yap/shared/lib/primitives";
 import type { IVL } from "../solver/ivl/types";
 import { Build } from "../solver/ivl/build";
 import type { SynthResult } from "./types";
-import { reader, logger, state, State, obligations, supply, hypotheses, VC, type Verification } from "./effects";
+import { reader, logger, state, State, obligations, supply, VC, type Verification } from "./effects";
 import { noCapture } from "./utils/context";
 import { wrapPsiRequirement, extractModalities, selfify } from "./utils/refinements";
 import { infer } from "./infer";
@@ -139,7 +139,7 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 			const annotation = wrapPsiRequirement(binder);
 			const name = yield* supply.freshFrom(binding.variable);
 			const entries = yield* bindings({ local: name }, annotation);
-			const [bodyType, artefacts] = yield* hypotheses.local(VC.extend(...entries), scope(name, binder, annotation, synth(body)));
+			const [bodyType, artefacts] = yield* VC.extend(entries, scope(name, binder, annotation, synth(body)));
 			const quoted = yield* NF.quote(ctx.env.length + 1, bodyType);
 			const type = match(yield* NF.view(bodyType))
 				.with(NF.View.Sealed(NF.Patterns.Type), () => NF.Type)
@@ -267,7 +267,7 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 				const artefacts = yield* scope(name, binder, current.annotation, infer(check(current.value, current.annotation)));
 				const retained = artefacts.nf ?? current.annotation;
 				const entries = yield* bindings({ local: name }, retained);
-				const [ty, restArtefacts] = yield* hypotheses.local(VC.extend(...entries), scope(name, binder, retained, recurse(rest)));
+				const [ty, restArtefacts] = yield* VC.extend(entries, scope(name, binder, retained, recurse(rest)));
 				const quantified = yield* quantify(entries, restArtefacts.vc);
 				const existential = NF.Constructors.Exists(current.variable, retained, { ctx: outer, value: ty });
 				return [existential, { vc: Build.and(artefacts.vc, quantified) }] satisfies SynthResult;

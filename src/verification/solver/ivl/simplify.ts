@@ -3,72 +3,59 @@
 // https://github.com/tiansivive/z-yap/blob/main/zettels/refinement-inference.md
 
 import * as Eff from "@yap/utils/effects";
-import * as O from "fp-ts/Option";
-import * as RA from "fp-ts/ReadonlyArray";
 import * as RM from "fp-ts/ReadonlyMap";
 import * as S from "fp-ts/string";
-import { isEqual } from "lodash";
-import { match, P } from "ts-pattern";
+import { match } from "ts-pattern";
 import * as Arithmetic from "./arithmetic";
 import { Build } from "./build";
 import { Patterns } from "./patterns";
-import { type Binding, boundBy, distinct, open, sameBinder } from "./scope";
+import * as Context from "./context";
+import { open } from "./scope";
 import type { IVL } from "./types";
 
 type Bindings = ReadonlyMap<string, IVL.Term>;
 export const env = Eff.reader<Bindings, "IVL.Env">("IVL.Env");
 type Simplification<A> = Eff.Eff<Eff.Actions<typeof env>, A>;
 
-type Scope = { bindings: readonly Binding[]; assumptions: readonly { param: IVL.Binder }[] };
+export type Implication = { guards: readonly Context.Guard[]; goal: IVL.Formula };
 
-export function* implication({ bindings, assumptions, guards, goal }: Scope & IVL.Implication) {
-	// An opaque row or quantifier could hide a use of a witness after its equality disappears.
-	const scope = open(boundBy(bindings));
-	if (!distinct(bindings) || !scope.formula(goal) || !guards.every(g => scope.formula(g.formula))) {
+export function* implication({ context, goal }: { context: Context.Context; goal: IVL.Formula }): Simplification<Implication> {
+	const guards = [...Context.guards(context)];
+	// A row or nested quantifier can still contain the witness after we remove its equality.
+	if (context.issue || !open(v => !!Context.lookup(context, v)).formula(goal)) {
 		return { guards, goal };
 	}
-	return yield* visit(0, guards);
 
-	function* visit(index: number, premises: readonly IVL.Guard[]): Simplification<IVL.Implication> {
-		const binding = bindings[index];
-		if (!binding || !premises.length) {
-			return { guards: yield* Eff.traverse(premises, guard), goal: yield* formula(goal) };
-		}
-		if (binding.tag === "Local" || assumptions.some(({ param }) => sameBinder(param, binding.binder))) {
-			return yield* visit(index + 1, premises);
-		}
-		const point = O.toUndefined(definition(binding.binder, bindings.slice(0, index), premises));
-		if (!point) {
-			return yield* visit(index + 1, premises);
-		}
+	const remaining = guards.filter(({ definition }) => !definition || context.variables.get(definition.name)?.role !== definition);
+	return yield* onePoint(context, context.variables, conclude(remaining, goal));
+}
 
-		const value = yield* term(point.rhs);
-		const remaining = premises.toSpliced(premises.indexOf(point.guard), 1);
-		return yield* env.local(RM.upsertAt(S.Eq)(binding.binder.name, value), visit(index + 1, remaining));
+// Each parent wraps its child's computation. For x = 5 and y = x + 1,
+// this puts x in the Reader before we evaluate the expression for y.
+function onePoint(scope: Context.Context, variables: Context.Context["variables"], body: Simplification<Implication>): Simplification<Implication> {
+	if (scope.tag === "Empty") {
+		return body;
 	}
+	const role = variables.get(scope.hypothesis.binding.binder.name)?.role;
+	return onePoint(scope.parent, variables, role?.tag === "Definition" ? bind(role, body) : body);
+}
 
-	function* guard(input: IVL.Guard) {
-		return { ...input, formula: yield* formula(input.formula) };
-	}
+function* bind({ name, rhs }: Context.Definition, body: Simplification<Implication>) {
+	const value = yield* term(rhs);
+	return yield* env.local(RM.upsertAt(S.Eq)(name, value), body);
+}
+
+function* conclude(guards: readonly Context.Guard[], goal: IVL.Formula) {
+	const premises = yield* Eff.traverse(guards, function* ({ owner, formula: premise }) {
+		return { owner, formula: yield* formula(premise) };
+	});
+	return { guards: premises, goal: yield* formula(goal) };
 }
 
 export const Run = {
 	formula: (input: IVL.Formula, bindings: Bindings = RM.empty) => Eff.run(() => formula(input), [env.handlers(bindings)])[0],
 	terms: (inputs: readonly IVL.Term[]) => Eff.run(() => Eff.traverse(inputs, term), [env.handlers(RM.empty)])[0],
 };
-
-function definition(binder: IVL.Binder, earlier: readonly Binding[], guards: readonly IVL.Guard[]) {
-	const equality = { ...Patterns.Formula.Atom, op: "=" } as const;
-	const witness = { ...Patterns.Term.Var, name: binder.name };
-	const outer = open(boundBy(earlier));
-	return RA.findFirstMap((guard: IVL.Guard) => {
-		const rhs = match(guard.formula)
-			.with({ ...equality, args: [witness, P._] }, ({ args }) => args[1])
-			.with({ ...equality, args: [P._, witness] }, ({ args }) => args[0])
-			.otherwise(() => undefined);
-		return rhs && isEqual(binder.sort, Build.sortOf(rhs)) && outer.term(rhs) ? O.some({ guard, rhs }) : O.none;
-	})(guards);
-}
 
 export function* formula(input: IVL.Formula): Simplification<IVL.Formula> {
 	return yield* match(input)

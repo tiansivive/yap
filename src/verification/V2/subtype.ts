@@ -11,7 +11,7 @@ import { Build } from "../solver/ivl/build";
 import { Liquid } from "../modalities";
 import { wrapPsiRequirement, extractModalities, isFirstOrder } from "./utils/refinements";
 import { noCapture, withRowLabels } from "./utils/context";
-import { reader, fail, logger, obligations, supply, hypotheses, VC, type Verification } from "./effects";
+import { reader, fail, logger, obligations, supply, VC, type Verification } from "./effects";
 import { mkSort, formula, bindings, quantify, scope } from "./logic/translate";
 
 export const subtype = function* (left: NF.Value, right: NF.Value): Verification<IVL.Formula> {
@@ -229,7 +229,7 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 			const phiX = yield* scope(name, bt.binder, annotationB, formula(applied));
 
 			const binder = { name, sort };
-			const vcBody = yield* hypotheses.local(VC.extend({ binding: { tag: "Witness", binder }, premise: phiX }), body);
+			const vcBody = yield* VC.extend([{ binding: { tag: "Witness", binder }, premise: phiX }], body);
 			const guarded = yield* obligations.record("subtype.pi.body", Build.forall([binder], Build.implies(phiX, vcBody)), {
 				type: `${display(() => NF.display(at))} <: ${display(() => NF.display(bt))}`,
 				description: `Function result must be subtype under parameter ${bt.binder.variable} assumption`,
@@ -244,10 +244,7 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 		.with([{ type: "Existential" }, P._], function* ([sig, ty]) {
 			const name = yield* supply.freshFrom(sig.variable);
 			const entries = yield* bindings({ witness: name }, sig.annotation);
-			const vc = yield* hypotheses.local(
-				VC.extend(...entries),
-				scope(name, { type: "Pi", variable: sig.variable }, sig.annotation, subtype(sig.body.value, ty)),
-			);
+			const vc = yield* VC.extend(entries, scope(name, { type: "Pi", variable: sig.variable }, sig.annotation, subtype(sig.body.value, ty)));
 			return yield* quantify(entries, vc);
 		})
 		.with([P._, { type: "Existential" }], function* ([ty, sig]) {
@@ -276,7 +273,7 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 				})(),
 			);
 			const binder = { name, sort };
-			const required = yield* hypotheses.local(VC.extend({ binding: { tag: "Witness", binder }, premise: phiAt }), VC.require(phiBt));
+			const required = yield* VC.extend([{ binding: { tag: "Witness", binder }, premise: phiAt }], VC.require(phiBt));
 			const forall = Build.forall([binder], Build.implies(phiAt, required));
 			return Build.and(baseVc, forall);
 		})

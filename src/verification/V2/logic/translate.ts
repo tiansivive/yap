@@ -28,7 +28,8 @@ import {
 import type { Elimination } from "@yap/shared/implicitness";
 import type { IVL } from "../../solver/ivl/types";
 import { Build } from "../../solver/ivl/build";
-import { reader, obligations, names, state, State, definitions, supply, type Verification, type Hypothesis } from "../effects";
+import { reader, obligations, names, state, State, definitions, supply, type Verification } from "../effects";
+import type { Hypothesis } from "../../solver/ivl/context";
 
 const BooleanExternal = { ...NF.Patterns.External, name: P.union(OP_EQ, OP_NEQ, OP_LT, OP_GT, OP_LTE, OP_GTE, OP_AND, OP_OR, OP_NOT, OP_LIVE) } as const;
 const Arithmetic = { ...NF.Patterns.External, name: P.union(OP_ADD, OP_SUB, OP_MUL, OP_DIV) } as const;

@@ -19,7 +19,7 @@ export type Context = {
 
 type Extension = { tag: "Extend"; parent: Context; hypothesis: Hypothesis; guards: readonly Guard[] };
 type Declaration = { binding: Binding; level: number; role?: Definition | { tag: "Parameter" } };
-type Definition = { tag: "Definition"; name: string; rhs: IVL.Term };
+export type Definition = { tag: "Definition"; name: string; rhs: IVL.Term };
 export type Guard = { owner: Binding; formula: IVL.Formula; definition?: Definition };
 export type Assumption = { owner: Binding; kappa: IVL.Kappa; param: IVL.Binder; createdAt: number };
 

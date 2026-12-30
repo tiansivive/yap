@@ -45,8 +45,6 @@ export namespace IVL {
 		| { tag: "Exists"; binders: Binder[]; body: Formula; origin?: string };
 
 	export type Binder = { name: string; sort: Sort };
-	export type Guard = { formula: Formula; declaredBy?: Binder };
-	export type Implication = { guards: readonly Guard[]; goal: Formula };
 	export type Trigger = { terms: Term[] };
 	export type AtomOp = "=" | "!=" | "<" | "<=" | ">" | ">=";
 	export type ArithOp = "+" | "-" | "*" | "/";

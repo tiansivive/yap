@@ -1,17 +1,19 @@
 import assert from "node:assert";
 import { isMatching } from "ts-pattern";
 import { describe, expect, it } from "vitest";
+import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
 import * as Metas from "@yap/elaboration/shared/metas";
 import { defaultContext } from "@yap/shared/lib/constants";
 import * as Eff from "@yap/utils/effects";
 import { elaborateModule } from "../../elaboration/__tests__/module";
-import { hypotheses, run, VC } from "../V2/effects";
+import { run, VC } from "../V2/effects";
 import { VerificationServiceV2 } from "../V2/service";
 import * as Horn from "../horn";
 import { Build, DSL } from "../solver/ivl";
+import { guards } from "../solver/ivl/context";
 import { Validity } from "../validity";
-import { simplify, solve, witness } from "./constraints";
+import { hole, simplify, solve, witness } from "./constraints";
 
 const source = String.raw`
 foreign Fetch: Effect String Num;
@@ -27,18 +29,20 @@ describe("Deferred verification constraints", () => {
 		const lower = DSL.gt(DSL.x, DSL.int(0));
 		const upper = DSL.lt(DSL.x, DSL.int(10), "upper bound");
 		const goal = Build.andWithOrigin([lower, upper], "range");
-		const binding = witness("x");
-		const predicate = DSL.eq(Build.hole(1, DSL.x), Build.bool(true));
 		const guard = DSL.gt(DSL.x, DSL.int(-1));
-		const applied = DSL.eq(Build.hole(2, DSL.int(1)), Build.bool(true));
-		const premise = Build.and(predicate, guard, applied);
-		const { answer, constraints } = run(defaultContext, Metas.empty, () => hypotheses.local(VC.extend({ binding, premise }), VC.require(goal)));
+		const applied = hole(2, DSL.int(1));
+		const { answer, constraints } = run(defaultContext, Metas.empty, function* () {
+			const kappa = yield* EB.Liquid.hole(NF.Constructors.Atom("Num"));
+			const premise = Build.and(hole(kappa.val, DSL.x), guard, applied);
+			return yield* VC.extend([witness("x", premise)], VC.require(goal));
+		});
+
 		expect(answer).toBe(goal);
-		const scope = { bindings: [binding], assumptions: [{ kappa: 1, param: binding.binder, createdAt: 0 }], guards: [{ formula: guard }, { formula: applied }] };
-		expect(constraints).toEqual([
-			{ ...scope, goal: { ...lower, origin: "range" } },
-			{ ...scope, goal: upper },
-		]);
+		expect(constraints.map(c => c.goal)).toEqual([{ ...lower, origin: "range" }, upper]);
+		const [first, second] = constraints;
+		expect(first.context).toBe(second.context);
+		expect(first.context.assumptions).toMatchObject([{ param: { name: "x", sort: Build.Int }, createdAt: defaultContext.env.length }]);
+		expect(Array.from(guards(first.context), g => g.formula)).toEqual([guard, applied]);
 	});
 
 	it("returns a false VC for incompatible literal types without inferring a precondition", () => {
@@ -57,7 +61,7 @@ describe("Deferred verification constraints", () => {
 		expect(state.goal.args[0].arg.sort).toEqual(Build.uninterpreted("State"));
 		expect(state.goal.args[0].kappa).not.toBe(hole.kappa);
 		expect(simplify(state)).toEqual({ guards: [], goal: state.goal });
-		expect(key.guards).toEqual([{ formula: DSL.eq(hole.arg, Build.str("config")) }]);
+		expect(Array.from(guards(key.context), g => g.formula)).toEqual([DSL.eq(hole.arg, Build.str("config"))]);
 		expect(simplify(key)).toEqual({
 			guards: [],
 			goal: DSL.eq(Build.hole(hole.kappa, Build.str("config")), Build.bool(true)),
