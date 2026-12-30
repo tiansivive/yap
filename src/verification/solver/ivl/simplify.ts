@@ -12,7 +12,7 @@ import { match, P } from "ts-pattern";
 import * as Arithmetic from "./arithmetic";
 import { Build } from "./build";
 import { Patterns } from "./patterns";
-import { type Binding, distinct, open, sameBinder } from "./scope";
+import { type Binding, boundBy, distinct, open, sameBinder } from "./scope";
 import type { IVL } from "./types";
 
 type Bindings = ReadonlyMap<string, IVL.Term>;
@@ -23,7 +23,7 @@ type Scope = { bindings: readonly Binding[]; assumptions: readonly { param: IVL.
 
 export function* implication({ bindings, assumptions, guards, goal }: Scope & IVL.Implication) {
 	// An opaque row or quantifier could hide a use of a witness after its equality disappears.
-	const scope = open(bindings);
+	const scope = open(boundBy(bindings));
 	if (!distinct(bindings) || !scope.formula(goal) || !guards.every(g => scope.formula(g.formula))) {
 		return { guards, goal };
 	}
@@ -60,7 +60,7 @@ export const Run = {
 function definition(binder: IVL.Binder, earlier: readonly Binding[], guards: readonly IVL.Guard[]) {
 	const equality = { ...Patterns.Formula.Atom, op: "=" } as const;
 	const witness = { ...Patterns.Term.Var, name: binder.name };
-	const outer = open(earlier);
+	const outer = open(boundBy(earlier));
 	return RA.findFirstMap((guard: IVL.Guard) => {
 		const rhs = match(guard.formula)
 			.with({ ...equality, args: [witness, P._] }, ({ args }) => args[1])
