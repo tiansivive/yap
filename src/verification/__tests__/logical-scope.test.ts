@@ -69,7 +69,7 @@ describe("Logical binder identities", () => {
 
 		expect(first.length).toBeGreaterThan(0);
 		expect(first.filter(name => second.includes(name))).toEqual([]);
-		answer.forEach(({vc}) => expect(Validity.check(vc).tag).toBe("valid"));
+		answer.forEach(({ vc }) => expect(Validity.check(vc).tag).toBe("valid"));
 	});
 
 	it("preserves the identities of bound function heads", () => {

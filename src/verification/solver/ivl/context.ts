@@ -3,7 +3,7 @@
 
 import * as RM from "fp-ts/ReadonlyMap";
 import * as S from "fp-ts/string";
-import { isEqual } from "lodash";
+import { isEqual, partition, uniq } from "lodash";
 import { isMatching, match } from "ts-pattern";
 import { Build } from "./build";
 import { Patterns } from "./patterns";
@@ -15,18 +15,20 @@ export type Hypothesis = { binding: Binding; premise?: IVL.Formula };
 export type Context = (Environment & { tag: "Empty" }) | Extension;
 export type Extension = Environment & { tag: "Extend"; parent: Context; hypothesis: Hypothesis; assumptions: readonly Assumption[] };
 export type Assumption = { kappa: IVL.Kappa; param: IVL.Binder; createdAt: number };
-export type Guard = { owner: Binding; formula: IVL.Formula };
 type Environment = {
 	variables: ReadonlyMap<string, Declaration>;
 	definitions: ReadonlyMap<string, Point>;
-	guards: readonly Premise[];
+	guards: readonly Guard[];
+	premises: readonly Premise[];
 	issue?: "Duplicate binder" | "Unresolved parameter" | "Unsupported guard";
 };
 
 type Declaration = { binding: Binding; level: number; parameters: readonly IVL.Kappa[] };
-type Premise = { original: Guard; reduced: Simplify.Result<IVL.Formula> };
-type Point = Simplify.Definition & { guard: Guard };
-export const empty: Context = { tag: "Empty", variables: RM.empty, definitions: RM.empty, guards: [] };
+type Premise = { owner: Binding; formula: IVL.Formula };
+type Point = Simplify.Definition & { premise: Premise };
+export type Guard = Fact & { owner: Binding };
+export type Fact = { tag: "Concrete" | "Open" | "Unsupported"; formula: IVL.Formula; variables: readonly Binding[] };
+export const empty: Context = { tag: "Empty", variables: RM.empty, definitions: RM.empty, guards: [], premises: [] };
 
 export function extend(parent: Context, hypothesis: Hypothesis, createdAt: (kappa: IVL.Kappa) => number): Extension {
 	const { binding, premise } = hypothesis;
@@ -41,41 +43,103 @@ export function extend(parent: Context, hypothesis: Hypothesis, createdAt: (kapp
 		variables: declare(name, declaration)(parent.variables),
 		issue: parent.variables.has(name) ? "Duplicate binder" : parent.issue,
 	};
-	const parts = premise ? conjuncts(premise).map(formula => ({ owner: binding, formula })) : [];
-	const introduced = parts.reduce((scope, part) => introduce(scope, part, createdAt), child);
-	const assumptions = introduced.assumptions.filter(a => !introduced.definitions.has(a.param.name));
-	const context = { ...introduced, assumptions };
-
-	// A result can fix an earlier argument x = 5, or assume κ(x) and make x a parameter again.
-	// Only those changes can affect a premise we already simplified in the parent.
-	const inherited = context.definitions === parent.definitions ? parent.guards : parent.guards.map(g => evaluate(context, g.original));
-	const added = parts.filter(g => g.formula.tag !== "True" && !isMatching(Assumed, g.formula));
-	const guards = inherited.concat(added.map(g => evaluate(context, g)));
-	const unsupported = guards.some(g => !resolved(context, g.reduced));
-	return { ...context, guards, issue: unsupported ? "Unsupported guard" : context.issue };
-}
-
-export function resolved(context: Context, result: Simplify.Result<unknown>) {
-	return result.refs.every(ref => ref.tag === "Hole" || (ref.tag === "Var" && !!lookup(context, ref)));
-}
-
-export function remaining(context: Context) {
-	const definitions = Array.from(context.definitions.values(), point => point.guard);
-	return context.guards.filter(g => !definitions.includes(g.original));
-}
-
-function evaluate(context: Context, guard: Guard): Premise {
-	return { original: guard, reduced: Simplify.reduce(guard.formula, context.definitions) };
+	const [parameters, conditions] = partition(premise ? conjuncts(premise) : [], f => isMatching(Assumed, f));
+	const added = conditions.filter(f => f.tag !== "True").map(formula => ({ owner: binding, formula }));
+	const defined = added.reduce(define, child);
+	const scope = parameters.reduce((current, { args: [hole] }) => assume(current, hole.kappa, hole.arg, createdAt(hole.kappa)), defined);
+	const premises = parent.premises.concat(added);
+	const guards = scope.guards.concat(simplify(scope, added));
+	const issue = guards.some(g => g.tag === "Unsupported") ? "Unsupported guard" : scope.issue;
+	return { ...scope, premises, guards, issue };
 }
 
 const declare = RM.upsertAt(S.Eq)<Declaration>;
 export const Positive = { tag: "Atom", op: "=", args: [Patterns.Term.Hole, { tag: "Bool", value: true }] } as const;
-export const Assumed = { ...Positive, args: [{ ...Patterns.Term.Hole, arg: Patterns.Term.Var }, Positive.args[1]] } as const;
+const Assumed = { ...Positive, args: [{ ...Patterns.Term.Hole, arg: Patterns.Term.Var }, Positive.args[1]] } as const;
 
 export function conjuncts(formula: IVL.Formula, inherited?: string): IVL.Formula[] {
 	return match(formula)
 		.with(Patterns.Formula.And, ({ values, origin }) => values.flatMap(value => conjuncts(value, origin ?? inherited)))
 		.otherwise(f => [f.origin === undefined && inherited !== undefined ? { ...f, origin: inherited } : f]);
+}
+
+function define(context: Extension, premise: Premise): Extension {
+	if (context.issue || premise.formula.tag !== "Atom" || premise.formula.op !== "=") {
+		return context;
+	}
+	const [a, b] = premise.formula.args;
+	const point = onePoint(context, a, b) ?? onePoint(context, b, a);
+	if (!point) {
+		return context;
+	}
+	const definitions = RM.upsertAt(S.Eq)<Point>(point.name, { rhs: point.rhs, premise })(context.definitions);
+	return specialize(context, point.name, definitions);
+}
+
+function onePoint(context: Context, left: IVL.Term, rhs: IVL.Term) {
+	if (left.tag !== "Var" || !isEqual(left.sort, Build.sortOf(rhs))) {
+		return undefined;
+	}
+	const entry = lookup(context, left);
+	if (!entry || entry.binding.tag === "Local" || entry.parameters.length || context.definitions.has(left.name)) {
+		return undefined;
+	}
+
+	// A later result may fix an earlier argument x = 5. Every name in the replacement must be available where x was introduced.
+	const expression = Simplify.inspect(rhs);
+	const available = expression.refs.every(ref => {
+		if (ref.tag !== "Var") {
+			return ref.tag === "Hole";
+		}
+		const dependency = lookup(context, ref);
+		return dependency && dependency.level < entry.level;
+	});
+	return available ? { name: left.name, rhs: expression.value } : undefined;
+}
+
+function assume(context: Extension, kappa: IVL.Kappa, arg: IVL.Binder, createdAt: number): Extension {
+	const entry = lookup(context, arg);
+	if (!entry) {
+		return { ...context, issue: "Unresolved parameter" };
+	}
+	// Checking x can introduce a fresh v with κ(v) and v = x. When Γ already contains κ(x), the requirement belongs to x.
+	const rhs = context.definitions.get(arg.name)?.rhs;
+	const variables = declare(arg.name, { ...entry, parameters: entry.parameters.concat(kappa) })(context.variables);
+	if (rhs?.tag === "Var" && lookup(context, rhs)?.parameters.includes(kappa)) {
+		return { ...context, variables };
+	}
+	const assumption = { kappa, param: entry.binding.binder, createdAt };
+	const scope = { ...context, variables, assumptions: context.assumptions.concat(assumption) };
+	return rhs ? specialize(scope, arg.name, RM.deleteAt(S.Eq)(arg.name)(context.definitions)) : scope;
+}
+
+function specialize(context: Extension, name: string, definitions: Environment["definitions"]): Extension {
+	const scope = { ...context, definitions };
+	if (name === context.hypothesis.binding.binder.name) {
+		return scope;
+	}
+	// In ∀x. x < 8 ⇒ ∀r. x = 5 ⇒ …, the new equality also simplifies the earlier premise x < 8.
+	return { ...scope, guards: simplify(scope, scope.premises) };
+}
+
+function simplify(context: Context, premises: readonly Premise[]): Guard[] {
+	return premises.flatMap(premise => {
+		const { formula, owner } = premise;
+		if (formula.tag === "Atom" && formula.args.some(t => t.tag === "Var" && context.definitions.get(t.name)?.premise === premise)) {
+			return [];
+		}
+		return [{ owner, ...fact(context, formula) }];
+	});
+}
+
+export function fact(context: Context, input: IVL.Formula): Fact {
+	const { value: formula, refs } = Simplify.reduce(input, context.definitions);
+	const variables = refs.filter(ref => ref.tag === "Var").map(ref => lookup(context, ref)?.binding);
+	if (variables.includes(undefined) || refs.some(ref => ref.tag !== "Var" && ref.tag !== "Hole")) {
+		return { tag: "Unsupported", formula, variables: [] };
+	}
+	const tag = refs.some(ref => ref.tag === "Hole") ? "Open" : "Concrete";
+	return { tag, formula, variables: uniq(variables.filter(v => v !== undefined)) };
 }
 
 export function lookup(context: Context, variable: IVL.Binder) {
@@ -84,48 +148,3 @@ export function lookup(context: Context, variable: IVL.Binder) {
 }
 
 export const sameBinder = (a: IVL.Binder, b: IVL.Binder) => a.name === b.name && isEqual(a.sort, b.sort);
-
-function introduce(context: Extension, guard: Guard, createdAt: (kappa: IVL.Kappa) => number): Extension {
-	return match(guard.formula)
-		.with(Assumed, ({ args: [{ kappa, arg }] }) => {
-			const entry = lookup(context, arg);
-			if (!entry) {
-				return { ...context, issue: "Unresolved parameter" as const };
-			}
-			const assumption = { kappa, param: entry.binding.binder, createdAt: createdAt(kappa) };
-			const parameter = declare(arg.name, { ...entry, parameters: entry.parameters.concat(kappa) });
-			return {
-				...context,
-				variables: parameter(context.variables),
-				assumptions: context.assumptions.concat(assumption),
-				definitions: implied(context, context.definitions.get(arg.name)?.rhs, kappa) ? context.definitions : RM.deleteAt(S.Eq)(arg.name)(context.definitions),
-			};
-		})
-		.with({ ...Patterns.Formula.Atom, op: "=" }, ({ args: [a, b] }) => {
-			const point = definition(context, a, b) ?? definition(context, b, a);
-			if (!point) {
-				return context;
-			}
-			return { ...context, definitions: RM.upsertAt(S.Eq)<Point>(point.name, {rhs:point.rhs,guard})(context.definitions) };
-		})
-		.otherwise(() => context);
-}
-
-function definition(context: Context, left: IVL.Term, rhs: IVL.Term) {
-	if (left.tag !== "Var" || !isEqual(left.sort, Build.sortOf(rhs))) {
-		return undefined;
-	}
-	const entry = lookup(context, left);
-	if (!entry || entry.binding.tag === "Local" || entry.parameters.some(kappa => !implied(context, rhs, kappa)) || context.definitions.has(left.name)) {
-		return undefined;
-	}
-	const refs = Simplify.inspect(rhs).refs;
-	const earlier = refs.every(ref => { if(ref.tag !== "Var") return ref.tag === "Hole"; const dependency = lookup(context, ref); return dependency && dependency.level < entry.level; });
-	return earlier ? { name: left.name, rhs } : undefined;
-}
-
-// Checking an argument x can produce a fresh v with κ(v) and v = x.
-// When Γ already contains κ(x), both occurrences name the same parameter.
-function implied(context: Context, rhs: IVL.Term | undefined, kappa: IVL.Kappa) {
-	return rhs?.tag === "Var" && lookup(context, rhs)?.parameters.includes(kappa);
-}

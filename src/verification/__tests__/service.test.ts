@@ -25,24 +25,29 @@ describe("Verification scope", () => {
 		},
 	);
 
-	it("combines both bounds on x across a local definition", () => {
-		const { vc, assignment, validity } = verify(String.raw`
-			${below}
-			foreign pos: (x: Num [| \v -> 0 < v |]) -> Num;
-			let f = \x -> {
-				pos x;
-				let y = 10;
-				return below y x;
-			};
-		`);
-		expect(validity.tag).toBe("valid");
-		const input = [...assignment.values()].find(p => p.param.sort.tag === "Real");
-		assert(input);
-		const x = Build.var_(input.param.name, Build.Real);
-		expect(input.body).toEqual(DSL.and(DSL.lt(Build.num(0, Build.Real), x), DSL.lt(x, Build.num(10, Build.Real))));
-		expect(input.captures.size).toBe(0);
-		expect(Validity.check(vc, assignment).tag).toBe("valid");
-	});
+	it.each(["pos x; let y = 10; return below y x;", "let checked = pos x; return below 10 x;"])(
+		"combines both bounds on x across a local definition in %s",
+		statements => {
+			const { vc, assignment, validity, requirements } = verify(String.raw`
+				${below}
+				foreign pos: (x: Num [| \v -> 0 < v |]) -> Num;
+				let f = \x -> { ${statements} };
+			`);
+			expect(validity.tag).toBe("valid");
+			const input = [...assignment.values()].find(p => p.param.sort.tag === "Real");
+			assert(input);
+			const x = Build.var_(input.param.name, Build.Real);
+			const expected = DSL.and(DSL.lt(Build.num(0, Build.Real), x), DSL.lt(x, Build.num(10, Build.Real)));
+			expect(requirements).toContainEqual({
+				tag: "Definition",
+				kappa: expect.any(Number),
+				predicate: { param: input.param, body: expected, captures: new Map() },
+			});
+			expect(input.body).toEqual(expected);
+			expect(input.captures.size).toBe(0);
+			expect(Validity.check(vc, assignment).tag).toBe("valid");
+		},
+	);
 
 	it("uses the original parameter when a local has the same predicate", () => {
 		const { assignment, validity } = verify(String.raw`
@@ -55,7 +60,10 @@ describe("Verification scope", () => {
 		expect(validity.tag).toBe("valid");
 	});
 
-	it.each([[String.raw`\n x -> below n x`, "inner < outer"], [String.raw`\n x -> below x n`, "outer < inner"]] as const)("captures the outer argument in %s", (body, expected) => {
+	it.each([
+		[String.raw`\n x -> below n x`, "inner < outer"],
+		[String.raw`\n x -> below x n`, "outer < inner"],
+	] as const)("captures the outer argument in %s", (body, expected) => {
 		const { vc, assignment } = verify(String.raw`${below} let f = ${body};`);
 		const inputs = [...assignment.values()].filter(p => p.param.sort.tag === "Real");
 		const n = inputs.find(p => p.body.tag === "True");

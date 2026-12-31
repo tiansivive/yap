@@ -1,3 +1,6 @@
+import { defaultContext } from "@yap/shared/lib/constants";
+import * as Metas from "@yap/elaboration/shared/metas";
+import { run, VC } from "../V2/effects";
 import { describe, expect, it } from "vitest";
 import { Build, DSL } from "../solver/ivl";
 import { context, hole, local, simplify, witness } from "./constraints";
@@ -113,8 +116,9 @@ describe("One-point simplification", () => {
 		},
 	])("keeps the defining guard intact for $name", ({ outer, goal }) => {
 		const result = witness("y", eq(y, int(5)));
-		const scope = context(outer, result);
-		expect(simplify({ context: scope, goal })).toMatchObject({ guards: [{ owner: result.binding, formula: eq(y, int(5)) }], goal });
+		const { answer } = run(defaultContext, Metas.empty, () => VC.bind([outer, result], VC.require(goal)));
+		const body = DSL.forall([result.binding.binder], DSL.implies(eq(y, int(5)), goal));
+		expect(answer).toEqual({ vc: DSL.forall([outer.binding.binder], body), requirements: [{ tag: "Unsupported" }] });
 	});
 
 	it("confines ground reductions to the implication that binds the witness", () => {

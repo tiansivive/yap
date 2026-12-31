@@ -193,11 +193,11 @@ export const VC = {
 		const context = extend(parent, entry, kappa => Metas.entry(registry, kappa).meta.lvl);
 		const result = yield* hypotheses.local(() => context, VC.bind(rest, body));
 
-		const { binding: { binder }, premise } = entry;
+		const {
+			binding: { binder },
+			premise,
+		} = entry;
 		const vc = Build.forall([binder], premise ? Build.implies(premise, result.vc) : result.vc);
-		yield* obligations.record(`quantify:${binder.name}`, vc, {
-			description: `Quantifying ${premise ? "refined" : "over"} ${binder.name}`,
-		});
 		const requirements = Horn.discharge(context, result.requirements);
 		return { ...result, vc, requirements };
 	},

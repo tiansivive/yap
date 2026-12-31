@@ -15,7 +15,7 @@ export function* infer(program: Verification<VerificationArtefacts>): Verificati
 	const result = yield* program;
 	const assignment = Horn.solve(result.requirements);
 	const context = yield* hypotheses.ask();
-	const guards = context.guards.map(g => g.original.formula);
+	const guards = context.premises.map(g => g.formula);
 	const vc = guards.length
 		? Build.forall(
 				Array.from(context.variables.values(), d => d.binding.binder),

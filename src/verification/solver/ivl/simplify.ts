@@ -13,10 +13,10 @@ export type Result<A> = { value: A; refs: readonly Reference[] };
 type Reference = Extract<IVL.Term, { tag: "Var" | "Hole" | "Row" }> | Extract<IVL.Formula, { tag: "Forall" | "Exists" }>;
 export type Definition = { rhs: IVL.Term };
 type Bindings = ReadonlyMap<string, Definition | Result<IVL.Term>>;
-export const env = Eff.reader<Bindings, "IVL.Env">("IVL.Env");
+const env = Eff.reader<Bindings, "IVL.Env">("IVL.Env");
 type Simplification<A> = Eff.Eff<Eff.Actions<typeof env>, Result<A>>;
 
-export function* formula(input: IVL.Formula): Simplification<IVL.Formula> {
+function* formula(input: IVL.Formula): Simplification<IVL.Formula> {
 	return yield* match(input)
 		.with(Patterns.Formula.Atom, function* ({ op, args, origin }) {
 			const left = yield* term(args[0]);
@@ -26,7 +26,13 @@ export function* formula(input: IVL.Formula): Simplification<IVL.Formula> {
 		.with(Patterns.Formula.And, Patterns.Formula.Or, function* ({ tag, values, origin }) {
 			const parts = yield* Eff.traverse(values, formula);
 			const build = tag === "And" ? Build.andWithOrigin : Build.orWithOrigin;
-			return reduced(build(parts.map(p => p.value), origin), parts);
+			return reduced(
+				build(
+					parts.map(p => p.value),
+					origin,
+				),
+				parts,
+			);
 		})
 		.with(Patterns.Formula.Not, function* ({ value, origin }) {
 			const inner = yield* formula(value);
@@ -47,7 +53,7 @@ function reduced(value: IVL.Formula, parts: readonly Result<unknown>[]): Result<
 	return { value, refs: value.tag === "True" || value.tag === "False" ? [] : parts.flatMap(part => part.refs) };
 }
 
-export function* term(input: IVL.Term): Simplification<IVL.Term> {
+function* term(input: IVL.Term): Simplification<IVL.Term> {
 	return yield* match(input)
 		.with(Patterns.Term.Var, function* (variable): Simplification<IVL.Term> {
 			const binding = yield* env.asks(bindings => bindings.get(variable.name));
@@ -91,7 +97,8 @@ export const Run = {
 		return Eff.run(() => formula(input), [env.handlers(values)])[0].value;
 	},
 	terms(inputs: readonly IVL.Term[]) {
-		return inputs.map(inspect).map(result => result.value);
+		const [results] = Eff.run(() => Eff.traverse(inputs, term), [env.handlers(RM.empty)]);
+		return results.map(result => result.value);
 	},
 };
 

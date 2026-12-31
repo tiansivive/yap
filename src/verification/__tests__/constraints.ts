@@ -1,7 +1,6 @@
 import * as Horn from "../horn";
 import { Build, type IVL } from "../solver/ivl";
-import { empty, extend, remaining, resolved, type Context, type Hypothesis } from "../solver/ivl/context";
-import * as Simplify from "../solver/ivl/simplify";
+import { empty, extend, fact, type Context, type Hypothesis } from "../solver/ivl/context";
 
 export function context(...entries: Hypothesis[]) {
 	return contextAt(0, ...entries);
@@ -25,17 +24,14 @@ export function hole(kappa: IVL.Kappa, arg: IVL.Term) {
 
 type Case = { context: Context; goal: IVL.Formula };
 
-export function simplify({context, goal}: Case) {
-	const reduced = Simplify.reduce(goal, context.definitions);
-	if(context.issue || !resolved(context, reduced)) {
-		return {guards: context.guards.map(g => g.original), goal};
-	}
-	const guards = remaining(context).map(g => ({owner: g.original.owner, formula: g.reduced.value}));
-	return {guards, goal: reduced.value};
+export function simplify({ context, goal }: Case) {
+	const reduced = fact(context, goal);
+	const guards = context.guards.map(({ owner, formula }) => ({ owner, formula }));
+	return { guards, goal: reduced.formula };
 }
 
 export function solve(cases: readonly Case[]) {
-	return Horn.solve(cases.flatMap(({context, goal}) => close(context, Horn.requireGoal(context, goal))));
+	return Horn.solve(cases.flatMap(({ context, goal }) => close(context, Horn.requireGoal(context, goal))));
 }
 
 function close(context: Context, requirements: Horn.Requirements): Horn.Requirements {

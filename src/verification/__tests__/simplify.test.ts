@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished } from "vitest";
-import { Build, DSL } from "../solver/ivl";
+import { Build, DSL, type IVL } from "../solver/ivl";
 import * as Simplify from "../solver/ivl/simplify";
 
 const { add, eq, gt, int, mul, x, y } = DSL;
@@ -53,6 +53,22 @@ describe("Simplifying open IVL", () => {
 		const upper = Build.num("9007199254740993", Build.Int);
 		expect(eq(lower, upper)).toEqual(DSL.F);
 		expect(gt(upper, lower)).toEqual(DSL.T);
+	});
+
+	it("keeps an argument in the caller's scope when a formal has the same name", () => {
+		const argument = add(x, int(1));
+		const parameters = new Map([
+			["x", argument],
+			["y", x],
+		]);
+		expect(Simplify.Run.formula(gt(x, y), parameters)).toEqual(gt(argument, x));
+	});
+
+	it("keeps references only for operands that survive simplification", () => {
+		const flag = eq(Build.hole(2, x), Build.bool(true));
+		const guard: IVL.Formula = { tag: "Or", values: [flag, eq(y, int(5))] };
+		const result = Simplify.reduce(guard, new Map([["y", { rhs: int(5) }]]));
+		expect(result).toEqual({ value: DSL.T, refs: [] });
 	});
 
 	it("reduces arithmetic after looking up a binding", () => {
