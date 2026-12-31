@@ -11,6 +11,29 @@ import { Validity } from "../validity";
 const below = String.raw`foreign below: (n: Num) -> (x: Num [| \v -> v < n |]) -> Num;`;
 
 describe("Verification scope", () => {
+	it.each([
+		[5, "valid"],
+		[0, "invalid"],
+	] as const)("checks the inferred precondition of a local function at g %s", (arg, expected) => {
+		const { validity } = verify(String.raw`
+			foreign pos: (x: Num [| \v -> 0 < v |]) -> Num;
+			let f = { let g = \y -> pos y; return g ${arg}; };
+		`);
+		expect(validity.tag).toBe(expected);
+	});
+
+	it("infers the precondition of a local function on the argument passed to it", () => {
+		const { assignment, validity } = verify(String.raw`
+			foreign pos: (x: Num [| \v -> 0 < v |]) -> Num;
+			let f = \x -> { let g = \y -> pos y; return g x; };
+		`);
+		expect(validity.tag).toBe("valid");
+		const input = [...assignment.values()].find(p => p.param.name.startsWith("x!"));
+		assert(input);
+		expect(input.body).toEqual(DSL.lt(Build.num(0, Build.Real), Build.var_(input.param.name, Build.Real)));
+	});
+
+
 	it.each([String.raw`let f = \n -> (5 : Num [| \v -> v < n |]);`, String.raw`${below} let f = \n -> below n 5;`])(
 		"infers 5 < n while retaining the literal equality in the original VC for %s",
 		source => {
