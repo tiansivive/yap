@@ -13,7 +13,7 @@ export function* infer(program: Verification<VerificationArtefacts>): Verificati
 	const depth = (yield* reader.ask()).env.length;
 	const initial = yield* Metas.registry.get();
 	const result = yield* program;
-	const assignment = Horn.solve(result.requirements);
+	const assignment = Horn.solve(result.constraints);
 	const context = yield* hypotheses.ask();
 	const guards = context.premises.map(g => g.formula);
 	const vc = guards.length

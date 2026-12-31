@@ -463,8 +463,8 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 	return result;
 };
 
-function typed(ty: NF.Value, { vc, requirements }: VerificationArtefacts = VC.trivial): SynthResult {
-	return { ty, vc, requirements };
+function typed(ty: NF.Value, { vc, constraints }: VerificationArtefacts = VC.trivial): SynthResult {
+	return { ty, vc, constraints };
 }
 
 type StructRow = { row: NF.Row } & VerificationArtefacts;

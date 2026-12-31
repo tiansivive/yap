@@ -1,11 +1,11 @@
-import type * as Horn from "../horn";
+import type { Constraint } from "../solver/ivl/context";
 import type * as NF from "@yap/elaboration/normalization";
 import type { IVL } from "../solver/ivl/types";
 import type { Verification } from "./effects";
 
 export type VerificationArtefacts = {
 	vc: IVL.Formula;
-	requirements: Horn.Requirements;
+	constraints: readonly Constraint[];
 	nf?: NF.Value;
 };
 

@@ -78,7 +78,7 @@ export const check = function* (tm: EB.Term, ty: NF.Value): Verification<Verific
 								description: `Function term must satisfy body's postcondition under the precondition on ${term.binding.variable}`,
 							});
 
-							return { vc: quantified.vc, requirements: quantified.requirements };
+							return { vc: quantified.vc, constraints: quantified.constraints };
 						})(),
 					);
 				})

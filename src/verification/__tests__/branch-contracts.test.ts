@@ -6,6 +6,7 @@ import { elaborateModule } from "../../elaboration/__tests__/module";
 import { VerificationServiceV2 } from "../V2/service";
 import { Build, DSL } from "../solver/ivl";
 import { Validity } from "../validity";
+import { calls } from "./constraints";
 
 describe("Branch contracts", () => {
 	it.each([
@@ -32,16 +33,16 @@ describe("Branch contracts", () => {
 		const { answer } = VerificationServiceV2().letdec("guarded", tm, ty, ctx, registry);
 		assert(!Eff.failed(answer));
 
-		const calls = answer.requirements.filter(r => r.tag === "Call").filter(r => r.hole.arg.tag === "Str");
-		expect(calls).toHaveLength(2);
-		expect(calls[0].hole.kappa).toBe(calls[1].hole.kappa);
-		const [branch] = calls[0].guards;
+		const branches = calls(answer.constraints).filter(c => c.hole.arg.tag === "Str");
+		expect(branches).toHaveLength(2);
+		expect(branches[0].hole.kappa).toBe(branches[1].hole.kappa);
+		const [branch] = branches[0].context.guards;
 		assert(branch.formula.tag === "Atom");
 		const [b] = branch.formula.args;
 		expect(b).toMatchObject({ tag: "Var", sort: Build.Bool });
-		expect(calls).toMatchObject([
-			{ hole: { arg: Build.str("yes") }, guards: [{ formula: DSL.eq(b, Build.bool(true)) }] },
-			{ hole: { arg: Build.str("no") }, guards: [{ formula: DSL.eq(b, Build.bool(false)) }] },
+		expect(branches).toMatchObject([
+			{ hole: { arg: Build.str("yes") }, context: { guards: [{ formula: DSL.eq(b, Build.bool(true)) }] } },
+			{ hole: { arg: Build.str("no") }, context: { guards: [{ formula: DSL.eq(b, Build.bool(false)) }] } },
 		]);
 	});
 });

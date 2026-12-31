@@ -1,5 +1,7 @@
+import assert from "node:assert";
 import { defaultContext } from "@yap/shared/lib/constants";
 import * as Metas from "@yap/elaboration/shared/metas";
+import * as Eff from "@yap/utils/effects";
 import { run, VC } from "../V2/effects";
 import { describe, expect, it } from "vitest";
 import { Build, DSL } from "../solver/ivl";
@@ -107,18 +109,26 @@ describe("One-point simplification", () => {
 	});
 
 	it.each([
-		{ name: "duplicate names", outer: witness("y"), goal: gt(y, int(0)) },
-		{ name: "a nested quantifier", outer: witness("a"), goal: Build.exists([{ name: "x", sort: Build.Int }], gt(y, x)) },
+		{ name: "duplicate names", outer: witness("y"), goal: gt(y, int(0)), expected: { context: { issue: "Duplicate binder" } } },
+		{
+			name: "a nested quantifier",
+			outer: witness("a"),
+			goal: Build.exists([{ name: "x", sort: Build.Int }], gt(y, x)),
+			expected: { goal: { tag: "Unsupported" } },
+		},
 		{
 			name: "a row",
 			outer: witness("a"),
 			goal: eq(Build.row(Build.rowExtend("key", y, Build.rowEmpty), Build.Row), Build.row(Build.rowEmpty, Build.Row)),
+			expected: { goal: { tag: "Unsupported" } },
 		},
-	])("keeps the defining guard intact for $name", ({ outer, goal }) => {
+	])("keeps the defining guard intact for $name", ({ outer, goal, expected }) => {
 		const result = witness("y", eq(y, int(5)));
 		const { answer } = run(defaultContext, Metas.empty, () => VC.bind([outer, result], VC.require(goal)));
+		assert(!Eff.failed(answer));
 		const body = DSL.forall([result.binding.binder], DSL.implies(eq(y, int(5)), goal));
-		expect(answer).toEqual({ vc: DSL.forall([outer.binding.binder], body), requirements: [{ tag: "Unsupported" }] });
+		expect(answer.vc).toEqual(DSL.forall([outer.binding.binder], body));
+		expect(answer.constraints).toMatchObject([expected]);
 	});
 
 	it("confines ground reductions to the implication that binds the witness", () => {

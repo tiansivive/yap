@@ -1,83 +1,78 @@
-// A binder can discharge a requirement using its parameter and the locals visible when the predicate was created.
+// Infer a predicate from the goals that mention its parameter in scope.
 // https://github.com/tiansivive/z-yap/blob/main/zettels/refinement-inference.md
 
 import * as E from "fp-ts/Either";
+import * as O from "fp-ts/Option";
 import * as RA from "fp-ts/ReadonlyArray";
 import { groupBy, isEqual, isEqualWith } from "lodash";
-import { isMatching, match } from "ts-pattern";
+import { isMatching } from "ts-pattern";
 import { Build, Patterns, type IVL } from "./solver/ivl";
 import * as Gamma from "./solver/ivl/context";
-import type { Assumption, Binding, Guard, Fact } from "./solver/ivl/context";
+import type { Assumption, Binding, Constraint } from "./solver/ivl/context";
 import * as Simplify from "./solver/ivl/simplify";
 
 export type Predicate = { param: IVL.Binder; body: IVL.Formula; captures: ReadonlyMap<string, number> };
 export type Assignment = ReadonlyMap<IVL.Kappa, Predicate>;
 
-export type Requirements = readonly Requirement[];
-type Requirement =
-	| Pending
-	| Definition
-	| { tag: "Call"; hole: IVL.Hole; guards: readonly Guard[] }
-	| { tag: "Open"; kappa: IVL.Kappa }
-	| { tag: "Unsupported" };
-type Definition = { tag: "Definition"; kappa: IVL.Kappa; predicate: Predicate };
-type Pending = { tag: "Pending"; goal: Fact; guards: readonly Guard[]; open: readonly IVL.Kappa[] };
-
-export function requireGoal(context: Gamma.Context, goal: IVL.Formula): Requirements {
-	if (context.guards.some(g => g.formula.tag === "False")) {
-		return [];
+export function solve(constraints: readonly Constraint[]): Assignment {
+	const goals = constraints.filter(needsProof);
+	if (goals.some(unsupported)) {
+		return new Map();
 	}
-	const guards = context.guards.filter(g => g.formula.tag !== "True" && !reflexive(g.formula));
-	return Gamma.conjuncts(goal).flatMap((part): Requirements => {
-		const fact = Gamma.fact(context, part);
-		const { formula } = fact;
-		if (formula.tag === "True" || reflexive(formula)) {
-			return [];
-		}
-		if (context.issue || fact.tag === "Unsupported" || guards.some(g => g.tag !== "Concrete")) {
-			return [{ tag: "Unsupported" }];
-		}
-		if (guards.some(g => isEqualWith(g.formula, formula, ignoreOrigin))) {
-			return [];
-		}
-		if (isMatching(Gamma.Positive, formula)) {
-			const [hole] = formula.args;
-			if (hole.arg.tag === "Var" && Gamma.lookup(context, hole.arg)?.parameters.includes(hole.kappa)) {
+	const { left: unresolved, right: bounds } = RA.partitionMap(bound)(goals);
+	const blocked = unresolved.flatMap(c => c.context.assumptions.map(a => a.kappa));
+	const calls = unresolved.flatMap(({ goal }) => (isMatching(Gamma.Positive, goal.formula) ? [goal.formula.args[0].kappa] : []));
+
+	const assumptions = constraints.flatMap(c => c.context.assumptions);
+	const groups = Object.values(groupBy(assumptions, a => a.kappa));
+	return new Map(
+		groups.flatMap(group => {
+			const { kappa, param } = group[0];
+			if (blocked.includes(kappa) || group.some(a => !isEqual(a.param.sort, param.sort))) {
 				return [];
 			}
-			return [{ tag: "Call", hole, guards }];
-		}
-		if (fact.tag === "Open") {
-			return [{ tag: "Unsupported" }];
-		}
-		return [{ tag: "Pending", goal: fact, guards, open: [] }];
-	});
+			const predicates = bounds.filter(b => b.kappa === kappa).map(b => b.predicate);
+			if (!predicates.length && calls.includes(kappa)) {
+				return [];
+			}
+			return [[kappa, combine(param, predicates)] as const];
+		}),
+	);
 }
 
-const reflexive = (f: IVL.Formula) => isMatching(Alias, f) && Gamma.sameBinder(f.args[0], f.args[1]);
+function needsProof({ context, goal: { formula } }: Constraint) {
+	if (trivial(formula) || context.guards.some(g => g.formula.tag === "False" || isEqualWith(g.formula, formula, ignoreOrigin))) {
+		return false;
+	}
+	if (isMatching(Gamma.Positive, formula)) {
+		const [hole] = formula.args;
+		return hole.arg.tag !== "Var" || !Gamma.lookup(context, hole.arg)?.parameters.includes(hole.kappa);
+	}
+	return true;
+}
+
+const Alias = { tag: "Atom", op: "=", args: [Patterns.Term.Var, Patterns.Term.Var] } as const;
+const trivial = (f: IVL.Formula) => f.tag === "True" || (isMatching(Alias, f) && Gamma.sameBinder(f.args[0], f.args[1]));
 const ignoreOrigin = (_a: unknown, _b: unknown, key?: unknown) => (key === "origin" ? true : undefined);
 
-export function discharge(context: Gamma.Extension, requirements: Requirements): Requirements {
-	return context.assumptions.reduceRight(close, requirements);
+function unsupported({ context, goal }: Constraint) {
+	return (
+		context.issue ||
+		context.guards.some(g => g.tag !== "Concrete" && !trivial(g.formula)) ||
+		goal.tag === "Unsupported" ||
+		(goal.tag === "Open" && !isMatching(Gamma.Positive, goal.formula))
+	);
 }
 
-function close(requirements: Requirements, assumption: Assumption): Requirements {
-	const { kappa, param } = assumption;
-	const { left: pending, right: bounds } = RA.partitionMap((requirement: Requirement): E.Either<Requirement, Predicate> => {
-		if (requirement.tag !== "Pending") {
-			return E.left(requirement);
-		}
-		const predicate = abstract(assumption, requirement);
-		return predicate ? E.right(predicate) : E.left({ ...requirement, open: requirement.open.concat(kappa) });
-	})(requirements);
-	if (pending.some(r => r.tag === "Call")) {
-		return pending.concat({ tag: "Open", kappa });
-	}
-	const definition: Definition = { tag: "Definition", kappa, predicate: combine(param, bounds) };
-	return [definition, ...pending];
+function bound(constraint: Constraint) {
+	const eligible = RA.findLastMap((assumption: Assumption) => {
+		const predicate = abstract(assumption, constraint);
+		return predicate ? O.some({ kappa: assumption.kappa, predicate }) : O.none;
+	});
+	return E.fromOption(() => constraint)(constraint.goal.tag === "Concrete" ? eligible(constraint.context.assumptions) : O.none);
 }
 
-function abstract({ param, createdAt }: Assumption, { goal, guards }: Pending): Predicate | undefined {
+function abstract({ param, createdAt }: Assumption, { goal, context }: Constraint): Predicate | undefined {
 	const captured = (v: Binding) => v.tag !== "Witness" && v.level < createdAt;
 	const parameter = (v: Binding) => Gamma.sameBinder(v.binder, param);
 	const accepts = (v: Binding) => parameter(v) || captured(v);
@@ -85,7 +80,7 @@ function abstract({ param, createdAt }: Assumption, { goal, guards }: Pending): 
 		return undefined;
 	}
 
-	const local = guards.filter(g => !captured(g.owner));
+	const local = context.guards.filter(g => !captured(g.owner) && !trivial(g.formula));
 	const variables = goal.variables.concat(local.flatMap(g => g.variables));
 	// In ∀v. v = x ⇒ P(x), every x admits a witness v. The equality contributes no condition on x.
 	const retained = local.filter(guard => {
@@ -101,39 +96,6 @@ function abstract({ param, createdAt }: Assumption, { goal, guards }: Pending): 
 	const captures = new Map(refs.flatMap(v => (v.tag !== "Witness" && !parameter(v) ? [[v.binder.name, v.level] as const] : [])));
 	const body = retained.length ? Build.implies(Build.and(...retained.map(g => g.formula)), goal.formula, goal.formula.origin) : goal.formula;
 	return { param, body, captures };
-}
-
-const Alias = { tag: "Atom", op: "=", args: [Patterns.Term.Var, Patterns.Term.Var] } as const;
-
-export function solve(requirements: Requirements): Assignment {
-	if (requirements.some(r => r.tag === "Unsupported")) {
-		return new Map();
-	}
-	const open = requirements.flatMap(r =>
-		match(r)
-			.with({ tag: "Open" }, ({ kappa }) => [kappa])
-			.with({ tag: "Pending" }, r => r.open)
-			.otherwise(() => []),
-	);
-	const calls = requirements.flatMap(r => (r.tag === "Call" ? [r.hole.kappa] : []));
-	const definitions = requirements.filter(d => d.tag === "Definition");
-	const groups = Object.values(groupBy(definitions, d => d.kappa));
-	return new Map(
-		groups.flatMap(group => {
-			const {
-				kappa,
-				predicate: { param },
-			} = group[0];
-			if (open.includes(kappa) || group.some(d => !isEqual(d.predicate.param.sort, param.sort))) {
-				return [];
-			}
-			const bounds = group.map(d => d.predicate).filter(p => p.body.tag !== "True");
-			if (!bounds.length && calls.includes(kappa)) {
-				return [];
-			}
-			return [[kappa, combine(param, bounds)] as const];
-		}),
-	);
 }
 
 function combine(param: IVL.Binder, bounds: readonly Predicate[]): Predicate {

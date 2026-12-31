@@ -1,12 +1,14 @@
 import assert from "node:assert";
 import { describe, expect, it } from "vitest";
-import { match } from "ts-pattern";
+import { isMatching, match } from "ts-pattern";
 
 import * as Eff from "@yap/utils/effects";
 import { elaborateModule } from "../../elaboration/__tests__/module";
 import { VerificationServiceV2 } from "../V2/service";
 import { Build, DSL, Print } from "../solver/ivl";
+import type { Constraint } from "../solver/ivl/context";
 import { Validity } from "../validity";
+import { calls } from "./constraints";
 
 const below = String.raw`foreign below: (n: Num) -> (x: Num [| \v -> v < n |]) -> Num;`;
 
@@ -33,7 +35,6 @@ describe("Verification scope", () => {
 		expect(input.body).toEqual(DSL.lt(Build.num(0, Build.Real), Build.var_(input.param.name, Build.Real)));
 	});
 
-
 	it.each([String.raw`let f = \n -> (5 : Num [| \v -> v < n |]);`, String.raw`${below} let f = \n -> below n 5;`])(
 		"infers 5 < n while retaining the literal equality in the original VC for %s",
 		source => {
@@ -51,7 +52,7 @@ describe("Verification scope", () => {
 	it.each(["pos x; let y = 10; return below y x;", "let checked = pos x; return below 10 x;"])(
 		"combines both bounds on x across a local definition in %s",
 		statements => {
-			const { vc, assignment, validity, requirements } = verify(String.raw`
+			const { vc, assignment, validity, constraints } = verify(String.raw`
 				${below}
 				foreign pos: (x: Num [| \v -> 0 < v |]) -> Num;
 				let f = \x -> { ${statements} };
@@ -60,17 +61,52 @@ describe("Verification scope", () => {
 			const input = [...assignment.values()].find(p => p.param.sort.tag === "Real");
 			assert(input);
 			const x = Build.var_(input.param.name, Build.Real);
-			const expected = DSL.and(DSL.lt(Build.num(0, Build.Real), x), DSL.lt(x, Build.num(10, Build.Real)));
-			expect(requirements).toContainEqual({
-				tag: "Definition",
-				kappa: expect.any(Number),
-				predicate: { param: input.param, body: expected, captures: new Map() },
-			});
-			expect(input.body).toEqual(expected);
+			const lower = DSL.lt(Build.num(0, Build.Real), x);
+			const upper = DSL.lt(x, Build.num(10, Build.Real));
+			expect(bounds(constraints)).toEqual([lower, upper]);
+			expect(input.body).toEqual(DSL.and(lower, upper));
 			expect(input.captures.size).toBe(0);
 			expect(Validity.check(vc, assignment).tag).toBe("valid");
 		},
 	);
+
+	it("infers 0 < x and x < y for the two arguments of up", () => {
+		const { constraints, assignment, validity } = verify(String.raw`
+			foreign up: (x: Num [| \v -> 0 < v |]) -> (y: Num [| \v -> x < v |]) -> Num;
+			let f = \x y -> up x y;
+		`);
+		const inputs = [...assignment.values()].filter(p => p.param.sort.tag === "Real");
+		const outer = inputs.find(p => p.captures.size === 0);
+		const inner = inputs.find(p => p.captures.size === 1);
+		assert(outer && inner);
+		const x = Build.var_(outer.param.name, Build.Real);
+		const y = Build.var_(inner.param.name, Build.Real);
+		const lower = DSL.lt(Build.num(0, Build.Real), x);
+		const increasing = DSL.lt(x, y);
+		expect(bounds(constraints)).toEqual([lower, increasing]);
+		expect(outer.body).toEqual(lower);
+		expect(inner.body).toEqual(increasing);
+		expect([...inner.captures.keys()]).toEqual([outer.param.name]);
+		expect(validity.tag).toBe("valid");
+	});
+
+	it("retains both 0 < x and the open callback precondition on x", () => {
+		const { constraints, assignment, validity } = verify(String.raw`
+			foreign pos: (x: Num [| \v -> 0 < v |]) -> Num;
+			let f = \(get: Num -> Num) x -> { pos x; return get x; };
+		`);
+		const bound = constraints.find(({ goal }) => goal.formula.tag === "Atom" && goal.formula.op === "<");
+		assert(bound);
+		const input = bound.context.assumptions.find(a => a.param.sort.tag === "Real");
+		assert(input);
+		const x = Build.var_(input.param.name, Build.Real);
+		expect(bound.goal.formula).toEqual(DSL.lt(Build.num(0, Build.Real), x));
+		const callback = calls(constraints).find(({ hole }) => hole.kappa !== input.kappa && isMatching(x, hole.arg));
+		assert(callback);
+		expect(callback.context.assumptions).toContainEqual(input);
+		expect(assignment.has(input.kappa)).toBe(false);
+		expect(validity.tag).toBe("unknown");
+	});
 
 	it("uses the original parameter when a local has the same predicate", () => {
 		const { assignment, validity } = verify(String.raw`
@@ -247,6 +283,10 @@ describe("Verification scope", () => {
 		expect(validity.tag).toBe("valid");
 	});
 });
+
+function bounds(constraints: readonly Constraint[]) {
+	return constraints.map(c => c.goal.formula).filter(f => f.tag === "Atom" && f.op === "<");
+}
 
 const checked = (source: string) => verify(source).vc;
 

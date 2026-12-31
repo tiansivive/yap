@@ -12,10 +12,11 @@ import type { IVL } from "./types";
 
 export type Binding = { tag: "Local" | "Let"; binder: IVL.Binder; level: number } | { tag: "Witness"; binder: IVL.Binder };
 export type Hypothesis = { binding: Binding; premise?: IVL.Formula };
-export type Context = (Environment & { tag: "Empty" }) | Extension;
-export type Extension = Environment & { tag: "Extend"; parent: Context; hypothesis: Hypothesis; assumptions: readonly Assumption[] };
+export type Constraint = { context: Context; goal: Fact };
+type Extension = Context & { hypothesis: Hypothesis };
 export type Assumption = { kappa: IVL.Kappa; param: IVL.Binder; createdAt: number };
-type Environment = {
+export type Context = {
+	assumptions: readonly Assumption[];
 	variables: ReadonlyMap<string, Declaration>;
 	definitions: ReadonlyMap<string, Point>;
 	guards: readonly Guard[];
@@ -28,18 +29,15 @@ type Premise = { owner: Binding; formula: IVL.Formula };
 type Point = Simplify.Definition & { premise: Premise };
 export type Guard = Fact & { owner: Binding };
 export type Fact = { tag: "Concrete" | "Open" | "Unsupported"; formula: IVL.Formula; variables: readonly Binding[] };
-export const empty: Context = { tag: "Empty", variables: RM.empty, definitions: RM.empty, guards: [], premises: [] };
+export const empty: Context = { assumptions: [], variables: RM.empty, definitions: RM.empty, guards: [], premises: [] };
 
-export function extend(parent: Context, hypothesis: Hypothesis, createdAt: (kappa: IVL.Kappa) => number): Extension {
+export function extend(parent: Context, hypothesis: Hypothesis, createdAt: (kappa: IVL.Kappa) => number): Context {
 	const { binding, premise } = hypothesis;
 	const name = binding.binder.name;
 	const declaration: Declaration = { binding, level: parent.variables.size, parameters: [] };
 	const child: Extension = {
 		...parent,
-		tag: "Extend",
-		parent,
 		hypothesis,
-		assumptions: [],
 		variables: declare(name, declaration)(parent.variables),
 		issue: parent.variables.has(name) ? "Duplicate binder" : parent.issue,
 	};
@@ -57,7 +55,11 @@ const declare = RM.upsertAt(S.Eq)<Declaration>;
 export const Positive = { tag: "Atom", op: "=", args: [Patterns.Term.Hole, { tag: "Bool", value: true }] } as const;
 const Assumed = { ...Positive, args: [{ ...Patterns.Term.Hole, arg: Patterns.Term.Var }, Positive.args[1]] } as const;
 
-export function conjuncts(formula: IVL.Formula, inherited?: string): IVL.Formula[] {
+export function constraints(context: Context, goal: IVL.Formula): Constraint[] {
+	return conjuncts(goal).map(part => ({ context, goal: fact(context, part) }));
+}
+
+function conjuncts(formula: IVL.Formula, inherited?: string): IVL.Formula[] {
 	return match(formula)
 		.with(Patterns.Formula.And, ({ values, origin }) => values.flatMap(value => conjuncts(value, origin ?? inherited)))
 		.otherwise(f => [f.origin === undefined && inherited !== undefined ? { ...f, origin: inherited } : f]);
@@ -113,7 +115,7 @@ function assume(context: Extension, kappa: IVL.Kappa, arg: IVL.Binder, createdAt
 	return rhs ? specialize(scope, arg.name, RM.deleteAt(S.Eq)(arg.name)(context.definitions)) : scope;
 }
 
-function specialize(context: Extension, name: string, definitions: Environment["definitions"]): Extension {
+function specialize(context: Extension, name: string, definitions: Context["definitions"]): Extension {
 	const scope = { ...context, definitions };
 	if (name === context.hypothesis.binding.binder.name) {
 		return scope;

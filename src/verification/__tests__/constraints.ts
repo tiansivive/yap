@@ -1,6 +1,7 @@
+import { isMatching } from "ts-pattern";
 import * as Horn from "../horn";
 import { Build, type IVL } from "../solver/ivl";
-import { empty, extend, fact, type Context, type Hypothesis } from "../solver/ivl/context";
+import { constraints, empty, extend, fact, Positive, type Constraint, type Context, type Hypothesis } from "../solver/ivl/context";
 
 export function context(...entries: Hypothesis[]) {
 	return contextAt(0, ...entries);
@@ -22,6 +23,10 @@ export function hole(kappa: IVL.Kappa, arg: IVL.Term) {
 	return Build.atom("=", Build.hole(kappa, arg), Build.bool(true));
 }
 
+export function calls(goals: readonly Constraint[]) {
+	return goals.flatMap(({ context, goal: { formula } }) => (isMatching(Positive, formula) ? [{ hole: formula.args[0], context }] : []));
+}
+
 type Case = { context: Context; goal: IVL.Formula };
 
 export function simplify({ context, goal }: Case) {
@@ -31,9 +36,5 @@ export function simplify({ context, goal }: Case) {
 }
 
 export function solve(cases: readonly Case[]) {
-	return Horn.solve(cases.flatMap(({ context, goal }) => close(context, Horn.requireGoal(context, goal))));
-}
-
-function close(context: Context, requirements: Horn.Requirements): Horn.Requirements {
-	return context.tag === "Empty" ? requirements : close(context.parent, Horn.discharge(context, requirements));
+	return Horn.solve(cases.flatMap(({ context, goal }) => constraints(context, goal)));
 }

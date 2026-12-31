@@ -5,9 +5,8 @@ import * as M from "@yap/elaboration/shared/effects";
 
 import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
-import * as Horn from "../horn";
 import { Build } from "../solver/ivl/build";
-import { type Context, type Hypothesis, empty, extend } from "../solver/ivl/context";
+import { type Context, type Hypothesis, constraints, empty, extend } from "../solver/ivl/context";
 import type { IVL } from "../solver/ivl/types";
 import type { Obligation, VerificationArtefacts } from "./types";
 import { P } from "ts-pattern";
@@ -173,15 +172,15 @@ export const definitions = Eff.reader<ReadonlyMap<number, NF.Value>, "VC.Definit
 export const hypotheses = Eff.reader<Context, "VC.Hypotheses">("VC.Hypotheses");
 
 export const VC = {
-	trivial: { vc: Build.true_(), requirements: [] } satisfies VerificationArtefacts,
+	trivial: { vc: Build.true_(), constraints: [] } satisfies VerificationArtefacts,
 
 	and(...parts: VerificationArtefacts[]): VerificationArtefacts {
-		return { vc: Build.and(...parts.map(p => p.vc)), requirements: parts.flatMap(p => p.requirements) };
+		return { vc: Build.and(...parts.map(p => p.vc)), constraints: parts.flatMap(p => p.constraints) };
 	},
 
 	*require(goal: IVL.Formula): Verification<VerificationArtefacts> {
 		const context = yield* hypotheses.ask();
-		return { vc: goal, requirements: Horn.requireGoal(context, goal) };
+		return { vc: goal, constraints: constraints(context, goal) };
 	},
 
 	*bind<A extends VerificationArtefacts>([entry, ...rest]: readonly Hypothesis[], body: Verification<A>): Verification<A> {
@@ -198,8 +197,7 @@ export const VC = {
 			premise,
 		} = entry;
 		const vc = Build.forall([binder], premise ? Build.implies(premise, result.vc) : result.vc);
-		const requirements = Horn.discharge(context, result.requirements);
-		return { ...result, vc, requirements };
+		return { ...result, vc };
 	},
 };
 
