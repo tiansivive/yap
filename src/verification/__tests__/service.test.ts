@@ -5,19 +5,60 @@ import { match } from "ts-pattern";
 import * as Eff from "@yap/utils/effects";
 import { elaborateModule } from "../../elaboration/__tests__/module";
 import { VerificationServiceV2 } from "../V2/service";
-import { Build, Print } from "../solver/ivl";
+import { Build, DSL, Print } from "../solver/ivl";
 import { Validity } from "../validity";
 
+const below = String.raw`foreign below: (n: Num) -> (x: Num [| \v -> v < n |]) -> Num;`;
+
 describe("Verification scope", () => {
-	it("infers 5 < n while retaining the literal equality in the original VC", () => {
-		const { vc, assignment, validity } = verify(String.raw`let f = \n -> (5 : Num [| \v -> v < n |]);`);
+	it.each([String.raw`let f = \n -> (5 : Num [| \v -> v < n |]);`, String.raw`${below} let f = \n -> below n 5;`])(
+		"infers 5 < n while retaining the literal equality in the original VC for %s",
+		source => {
+			const { vc, assignment, validity } = verify(source);
+			const input = [...assignment.values()].find(p => p.param.sort.tag === "Real");
+			assert(input);
+
+			expect(Print.formula(vc)).toMatch(/\(= \S+ 5\)/);
+			expect(Validity.check(vc).tag).toBe("unknown");
+			expect(input.body).toEqual(Build.atom("<", Build.num(5, Build.Real), Build.var_(input.param.name, Build.Real)));
+			expect(validity.tag).toBe("valid");
+		},
+	);
+
+	it("combines both bounds on x across a local definition", () => {
+		const { vc, assignment, validity } = verify(String.raw`
+			${below}
+			foreign pos: (x: Num [| \v -> 0 < v |]) -> Num;
+			let f = \x -> {
+				pos x;
+				let y = 10;
+				return below y x;
+			};
+		`);
+		expect(validity.tag).toBe("valid");
 		const input = [...assignment.values()].find(p => p.param.sort.tag === "Real");
 		assert(input);
+		const x = Build.var_(input.param.name, Build.Real);
+		expect(input.body).toEqual(DSL.and(DSL.lt(Build.num(0, Build.Real), x), DSL.lt(x, Build.num(10, Build.Real))));
+		expect(input.captures.size).toBe(0);
+		expect(Validity.check(vc, assignment).tag).toBe("valid");
+	});
 
-		expect(Print.formula(vc)).toMatch(/\(= \S+ 5\)/);
-		expect(Validity.check(vc).tag).toBe("unknown");
-		expect(input.body).toEqual(Build.atom("<", Build.num(5, Build.Real), Build.var_(input.param.name, Build.Real)));
-		expect(validity.tag).toBe("valid");
+	it("captures the outer limit in the precondition of the inner argument", () => {
+		const { vc, assignment } = verify(String.raw`${below} let f = \n x -> below n x;`);
+		const inputs = [...assignment.values()].filter(p => p.param.sort.tag === "Real");
+		const n = inputs.find(p => p.body.tag === "True");
+		const x = inputs.find(p => p.captures.size === 1);
+		assert(n && x);
+		expect([...x.captures.keys()]).toEqual([n.param.name]);
+		expect(x.body).toEqual(DSL.lt(Build.var_(x.param.name, Build.Real), Build.var_(n.param.name, Build.Real)));
+		expect(Validity.check(vc, assignment).tag).toBe("valid");
+	});
+
+	it("rejects a closed call at the strict upper bound", () => {
+		const { validity, assignment } = verify(`${below} let bad = below 5 5;`);
+		expect(validity.tag).toBe("invalid");
+		expect(assignment.size).toBe(0);
 	});
 
 	it.each([
@@ -166,7 +207,9 @@ describe("Verification scope", () => {
 const checked = (source: string) => verify(source).vc;
 
 const verify = (source: string) => {
-	const [{ name, kind, elaborated, error }] = elaborateModule(source).declarations;
+	const declaration = elaborateModule(source).declarations.at(-1);
+	assert(declaration);
+	const { name, kind, elaborated, error } = declaration;
 	assert(elaborated, error);
 	const { tm, ty, ctx, registry } = elaborated;
 	const svc = VerificationServiceV2();
