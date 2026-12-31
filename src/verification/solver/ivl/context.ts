@@ -14,7 +14,7 @@ export type Binding = { tag: "Local" | "Let"; binder: IVL.Binder; level: number 
 export type Hypothesis = { binding: Binding; premise?: IVL.Formula };
 export type Constraint = { context: Context; goal: Fact };
 type Extension = Context & { hypothesis: Hypothesis };
-export type Assumption = { kappa: IVL.Kappa; param: IVL.Binder; createdAt: number };
+export type Assumption = { kappa: IVL.Kappa; parameter: Binding; createdAt: number };
 export type Context = {
 	assumptions: readonly Assumption[];
 	variables: ReadonlyMap<string, Declaration>;
@@ -110,7 +110,7 @@ function assume(context: Extension, kappa: IVL.Kappa, arg: IVL.Binder, createdAt
 	if (rhs?.tag === "Var" && lookup(context, rhs)?.parameters.includes(kappa)) {
 		return { ...context, variables };
 	}
-	const assumption = { kappa, param: entry.binding.binder, createdAt };
+	const assumption = { kappa, parameter: entry.binding, createdAt };
 	const scope = { ...context, variables, assumptions: context.assumptions.concat(assumption) };
 	return rhs ? specialize(scope, arg.name, RM.deleteAt(S.Eq)(arg.name)(context.definitions)) : scope;
 }

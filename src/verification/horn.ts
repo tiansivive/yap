@@ -15,29 +15,74 @@ export type Predicate = { param: IVL.Binder; body: IVL.Formula; captures: Readon
 export type Assignment = ReadonlyMap<IVL.Kappa, Predicate>;
 
 export function solve(constraints: readonly Constraint[]): Assignment {
-	const goals = constraints.filter(needsProof);
+	const assumptions = constraints.flatMap(c => c.context.assumptions);
+	const parameters = groupBy(assumptions, a => a.kappa);
+	return infer(parameters, constraints.filter(needsProof));
+}
+
+type Parameters = Readonly<Record<IVL.Kappa, readonly Assumption[]>>;
+
+function infer(parameters: Parameters, goals: readonly Constraint[]): Assignment {
 	if (goals.some(unsupported)) {
 		return new Map();
 	}
 	const { left: unresolved, right: bounds } = RA.partitionMap(bound)(goals);
 	const blocked = unresolved.flatMap(c => c.context.assumptions.map(a => a.kappa));
-	const calls = unresolved.flatMap(({ goal }) => (isMatching(Gamma.Positive, goal.formula) ? [goal.formula.args[0].kappa] : []));
+	const calls = unresolved.flatMap(c => (isMatching(Gamma.Positive, c.goal.formula) ? [{ constraint: c, hole: c.goal.formula.args[0] }] : []));
+	const answers = groupBy(bounds, b => b.kappa);
+	const assignment = assign(
+		parameters,
+		answers,
+		blocked,
+		calls.map(c => c.hole.kappa),
+	);
 
-	const assumptions = constraints.flatMap(c => c.context.assumptions);
-	const groups = Object.values(groupBy(assumptions, a => a.kappa));
-	return new Map(
-		groups.flatMap(group => {
-			const { kappa, param } = group[0];
-			if (blocked.includes(kappa) || group.some(a => !isEqual(a.param.sort, param.sort))) {
+	// In let g = λy. pos y; g x, the body of g gives κ(y) = 0 < y. The call contributes 0 < x in the caller's context.
+	const instances = new Map(
+		calls.flatMap(({ constraint, hole }) => {
+			const predicate = assignment.get(hole.kappa);
+			if (!predicate || !parameters[hole.kappa].some(declared)) {
 				return [];
 			}
-			const predicates = bounds.filter(b => b.kappa === kappa).map(b => b.predicate);
-			if (!predicates.length && calls.includes(kappa)) {
-				return [];
-			}
-			return [[kappa, combine(param, predicates)] as const];
+			const instance = Gamma.constraints(constraint.context, apply(predicate, hole.arg));
+			return [[constraint, instance.filter(needsProof)] as const];
 		}),
 	);
+	if (!instances.size) {
+		return assignment;
+	}
+	const expanded = goals.flatMap(c => instances.get(c) ?? [c]);
+	return infer(parameters, expanded);
+}
+
+function assign(
+	parameters: Parameters,
+	answers: Record<IVL.Kappa, { predicate: Predicate }[]>,
+	blocked: readonly IVL.Kappa[],
+	calls: readonly IVL.Kappa[],
+): Assignment {
+	return new Map(
+		Object.values(parameters).flatMap(group => {
+			const { kappa, parameter } = group[0];
+			if (blocked.includes(kappa) || group.some(a => !isEqual(a.parameter.binder.sort, parameter.binder.sort))) {
+				return [];
+			}
+			const predicates = answers[kappa]?.map(b => b.predicate) ?? [];
+			if (!predicates.length && calls.includes(kappa) && !group.some(declared)) {
+				return [];
+			}
+			return [[kappa, combine(parameter.binder, predicates)] as const];
+		}),
+	);
+}
+
+// The declaration binds a local at the level where κ was created. Subtyping can also assume κ on a fresh witness.
+function declared({ parameter, createdAt }: Assumption) {
+	return parameter.tag === "Local" && parameter.level === createdAt;
+}
+
+function apply({ param, body }: Predicate, arg: IVL.Term) {
+	return Simplify.Run.formula(body, new Map([[param.name, arg]]));
 }
 
 function needsProof({ context, goal: { formula } }: Constraint) {
@@ -72,11 +117,11 @@ function bound(constraint: Constraint) {
 	return E.fromOption(() => constraint)(constraint.goal.tag === "Concrete" ? eligible(constraint.context.assumptions) : O.none);
 }
 
-function abstract({ param, createdAt }: Assumption, { goal, context }: Constraint): Predicate | undefined {
+function abstract({ parameter, createdAt }: Assumption, { goal, context }: Constraint): Predicate | undefined {
 	const captured = (v: Binding) => v.tag !== "Witness" && v.level < createdAt;
-	const parameter = (v: Binding) => Gamma.sameBinder(v.binder, param);
-	const accepts = (v: Binding) => parameter(v) || captured(v);
-	if (goal.variables.length && !goal.variables.some(parameter)) {
+	const param = parameter.binder;
+	const accepts = (v: Binding) => v === parameter || captured(v);
+	if (goal.variables.length && !goal.variables.includes(parameter)) {
 		return undefined;
 	}
 
@@ -93,7 +138,7 @@ function abstract({ param, createdAt }: Assumption, { goal, context }: Constrain
 	if (!refs.every(accepts)) {
 		return undefined;
 	}
-	const captures = new Map(refs.flatMap(v => (v.tag !== "Witness" && !parameter(v) ? [[v.binder.name, v.level] as const] : [])));
+	const captures = new Map(refs.flatMap(v => (v.tag !== "Witness" && v !== parameter ? [[v.binder.name, v.level] as const] : [])));
 	const body = retained.length ? Build.implies(Build.and(...retained.map(g => g.formula)), goal.formula, goal.formula.origin) : goal.formula;
 	return { param, body, captures };
 }
@@ -104,7 +149,7 @@ function combine(param: IVL.Binder, bounds: readonly Predicate[]): Predicate {
 		if (bound.param.name === param.name) {
 			return bound.body;
 		}
-		return Simplify.Run.formula(bound.body, new Map([[bound.param.name, arg]]));
+		return apply(bound, arg);
 	});
 	const captures = new Map(bounds.flatMap(d => Array.from(d.captures)));
 	const body = bodies.length === 1 ? bodies[0] : Build.and(...bodies);

@@ -2,8 +2,7 @@ import * as Metas from "@yap/elaboration/shared/metas";
 import * as Eff from "@yap/utils/effects";
 import * as Horn from "../horn";
 import { Validity } from "../validity";
-import { Build } from "../solver/ivl";
-import { hypotheses, reader, type Verification } from "./effects";
+import { reader, type Verification } from "./effects";
 import { readback } from "./logic/readback";
 import type { VerificationArtefacts } from "./types";
 
@@ -14,27 +13,17 @@ export function* infer(program: Verification<VerificationArtefacts>): Verificati
 	const initial = yield* Metas.registry.get();
 	const result = yield* program;
 	const assignment = Horn.solve(result.constraints);
-	const context = yield* hypotheses.ask();
-	const guards = context.premises.map(g => g.formula);
-	const vc = guards.length
-		? Build.forall(
-				Array.from(context.variables.values(), d => d.binding.binder),
-				Build.implies(Build.and(...guards), result.vc),
-			)
-		: result.vc;
-	const validity = Validity.check(vc, assignment);
+	const validity = Validity.check(result.vc, assignment);
 	if (validity.tag !== "valid" || !assignment.size) {
 		return { ...result, assignment, validity, predicates: Metas.empty };
 	}
 
-	// Only publish holes owned by this binding. Enclosing predicates still have later uses.
-	const checked = yield* Metas.registry.get();
 	const entries = yield* Eff.traverse([...assignment], function* ([id, predicate]) {
 		const entry = Metas.lookup(initial, id);
 		if (entry?.kind !== "Predicate" || entry.solution || entry.meta.lvl < depth) {
 			return [];
 		}
-		const solution = Metas.solution(checked, id) ?? (yield* readback(entry, predicate));
+		const solution = yield* readback(entry, predicate);
 		return [{ ...entry, solution }];
 	});
 	const predicates = entries.flat().reduce<Metas.Registry>(Metas.register, Metas.empty);

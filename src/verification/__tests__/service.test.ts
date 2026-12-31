@@ -25,14 +25,19 @@ describe("Verification scope", () => {
 	});
 
 	it("infers the precondition of a local function on the argument passed to it", () => {
-		const { assignment, validity } = verify(String.raw`
+		const { constraints, assignment, validity } = verify(String.raw`
 			foreign pos: (x: Num [| \v -> 0 < v |]) -> Num;
 			let f = \x -> { let g = \y -> pos y; return g x; };
 		`);
 		expect(validity.tag).toBe("valid");
-		const input = [...assignment.values()].find(p => p.param.name.startsWith("x!"));
-		assert(input);
-		expect(input.body).toEqual(DSL.lt(Build.num(0, Build.Real), Build.var_(input.param.name, Build.Real)));
+		const g = [...assignment].find(([, p]) => p.param.name.startsWith("y!"));
+		const f = [...assignment.values()].find(p => p.param.name.startsWith("x!"));
+		assert(g && f);
+		const [kappa, y] = g;
+		const actual = Build.var_(f.param.name, Build.Real);
+		expect(calls(constraints).map(c => c.hole)).toContainEqual(Build.hole(kappa, actual));
+		expect(y.body).toEqual(DSL.lt(Build.num(0, Build.Real), Build.var_(y.param.name, Build.Real)));
+		expect(f.body).toEqual(DSL.lt(Build.num(0, Build.Real), actual));
 	});
 
 	it.each([String.raw`let f = \n -> (5 : Num [| \v -> v < n |]);`, String.raw`${below} let f = \n -> below n 5;`])(
@@ -97,9 +102,9 @@ describe("Verification scope", () => {
 		`);
 		const bound = constraints.find(({ goal }) => goal.formula.tag === "Atom" && goal.formula.op === "<");
 		assert(bound);
-		const input = bound.context.assumptions.find(a => a.param.sort.tag === "Real");
+		const input = bound.context.assumptions.find(a => a.parameter.binder.sort.tag === "Real");
 		assert(input);
-		const x = Build.var_(input.param.name, Build.Real);
+		const x = Build.var_(input.parameter.binder.name, Build.Real);
 		expect(bound.goal.formula).toEqual(DSL.lt(Build.num(0, Build.Real), x));
 		const callback = calls(constraints).find(({ hole }) => hole.kappa !== input.kappa && isMatching(x, hole.arg));
 		assert(callback);

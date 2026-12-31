@@ -78,7 +78,9 @@ describe("Verification constraints", () => {
 			return yield* infer(VC.bind([witness("x", premise)], VC.require(goal)));
 		});
 		assert(!Eff.failed(answer));
-		expect(answer.constraints).toMatchObject([{ context: { assumptions: [{ param: { name: "x" } }], guards: [{ formula: guard }] }, goal: { formula: goal } }]);
+		expect(answer.constraints).toMatchObject([
+			{ context: { assumptions: [{ parameter: { binder: { name: "x" } } }], guards: [{ formula: guard }] }, goal: { formula: goal } },
+		]);
 		const [input] = answer.assignment.values();
 		expect(input.body).toEqual(DSL.implies(guard, goal));
 		expect(answer.validity.tag).toBe("valid");
