@@ -1,5 +1,4 @@
 import assert from "node:assert";
-import { isMatching } from "ts-pattern";
 import { describe, expect, it } from "vitest";
 import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
@@ -10,10 +9,9 @@ import { elaborateModule } from "../../elaboration/__tests__/module";
 import { run, VC } from "../V2/effects";
 import { infer } from "../V2/infer";
 import { VerificationServiceV2 } from "../V2/service";
-import { Build, DSL } from "../solver/ivl";
-import { Assumed, Positive, guards } from "../solver/ivl/context";
+import { Build, DSL, Print } from "../solver/ivl";
 import { Validity } from "../validity";
-import { hole, simplify, solve, witness } from "./constraints";
+import { hole, witness } from "./constraints";
 
 const source = String.raw`
 foreign Fetch: Effect String Num;
@@ -27,52 +25,51 @@ let weaken:
         (x: Num [| \z -> z < 8 |]) -> Num [| \r -> x > 0 |] = \f -> f;
 `;
 
-describe("Deferred verification constraints", () => {
-	it("emits one clause per conjunct and retains each goal’s diagnostic origin", () => {
+describe("Verification requirements", () => {
+	it("retains each conjunct's diagnostic origin under the same guard", () => {
 		const lower = DSL.gt(DSL.x, DSL.int(0));
 		const upper = DSL.lt(DSL.x, DSL.int(10), "upper bound");
 		const goal = Build.andWithOrigin([lower, upper], "range");
 		const guard = DSL.gt(DSL.x, DSL.int(-1));
-		const applied = hole(2, DSL.int(1));
-		const { answer, constraints } = run(defaultContext, Metas.empty, function* () {
+		const { answer } = run(defaultContext, Metas.empty, function* () {
 			const kappa = yield* EB.Liquid.hole(NF.Constructors.Atom("Num"));
-			const premise = Build.and(hole(kappa.val, DSL.x), guard, applied);
-			return yield* VC.extend([witness("x", premise)], VC.require(goal));
+			const premise = Build.and(hole(kappa.val, DSL.x), guard);
+			return yield* infer(VC.bind([witness("x", premise)], VC.require(goal)));
 		});
+		assert(!Eff.failed(answer));
+		const [input] = answer.assignment.values();
+		expect(input.body).toEqual(DSL.and(DSL.implies(guard, { ...lower, origin: "range" }, "range"), DSL.implies(guard, upper, "upper bound")));
+		expect(answer.validity.tag).toBe("valid");
+	});
 
-		expect(answer).toBe(goal);
-		expect(constraints.map(c => c.goal)).toEqual([{ ...lower, origin: "range" }, upper]);
-		const [first, second] = constraints;
-		expect(first.context).toBe(second.context);
-		expect(first.context.assumptions).toMatchObject([{ param: { name: "x", sort: Build.Int }, createdAt: defaultContext.env.length }]);
-		expect(Array.from(guards(first.context), g => g.formula)).toEqual([guard, applied]);
+	it("keeps a predicate applied to a literal in the premise of the original VC", () => {
+		const premise = hole(2, DSL.int(1));
+		const entry = witness("x", premise);
+		const goal = DSL.gt(DSL.x, DSL.int(0));
+		const { answer } = run(defaultContext, Metas.empty, () => infer(VC.bind([entry], VC.require(goal))));
+		assert(!Eff.failed(answer));
+		expect(answer.vc).toEqual(DSL.forall([entry.binding.binder], DSL.implies(premise, goal)));
+		expect(answer.assignment.size).toBe(0);
+		expect(answer.validity.tag).toBe("unknown");
 	});
 
 	it("returns a false VC for incompatible literal types without inferring a precondition", () => {
-		const { answer, constraints } = VerificationServiceV2().subtype(NF.Constructors.Atom("Num"), NF.Constructors.Atom("String"), defaultContext, Metas.empty);
-		expect(answer).toEqual(Build.false_());
-		expect(constraints).toEqual([]);
+		const { answer } = VerificationServiceV2().subtype(NF.Constructors.Atom("Num"), NF.Constructors.Atom("String"), defaultContext, Metas.empty);
+		expect(answer).toEqual({ vc: Build.false_(), requirements: [] });
 	});
 
 	it("uses the argument equality from the result refinement of weaken", () => {
-		const { constraints } = verify("weaken");
-		const result = constraints.find(c => c.goal.tag === "Atom" && c.goal.op === ">");
-		assert(result && result.context.tag === "Extend");
-		const argument = result.context.parent;
-		assert(argument.tag === "Extend");
-		const { name, sort } = argument.hypothesis.binding.binder;
-		const x = Build.var_(name, sort);
-		expect(argument.hypothesis.premise).toEqual(DSL.lt(x, Build.num(8, Build.Real)));
-		expect(result.context.hypothesis.premise).toEqual(DSL.eq(x, Build.num(5, Build.Real)));
-		expect(simplify(result)).toEqual({ guards: [{ owner: argument.hypothesis.binding, formula: DSL.T }], goal: DSL.T });
+		const { vc, requirements } = verify("weaken");
+		expect(Print.formula(vc)).toMatch(/\(= (\S+) 5\)\s+\(> \1 0\)/);
+		expect(requirements).toMatchObject([{ tag: "Call", hole: { arg: { sort: Build.uninterpreted("State") } } }]);
 	});
 
 	it("checks a nested binding under the outer guard while its predicate remains open", () => {
 		const { answer } = run(defaultContext, Metas.empty, function* () {
 			const kappa = yield* EB.Liquid.hole(NF.Constructors.Atom("Num"));
 			const premise = DSL.and(hole(kappa.val, DSL.x), DSL.eq(DSL.x, DSL.int(5)));
-			const body = infer(Eff.of({ vc: DSL.gt(DSL.x, DSL.int(0)) }));
-			return yield* VC.extend([witness("x", premise)], body);
+			const body = infer(VC.require(DSL.gt(DSL.x, DSL.int(0))));
+			return yield* VC.bind([witness("x", premise)], body);
 		});
 		assert(!Eff.failed(answer));
 		expect(answer.validity.tag).toBe("valid");
@@ -84,42 +81,34 @@ describe("Deferred verification constraints", () => {
 		const argument = witness("x", eq(x, int(5)));
 		const dependent = witness("y", eq(y, add(x, int(1))));
 		const goal = gt(y, int(3));
-		const { constraints } = run(defaultContext, Metas.empty, function* () {
+		const { answer } = run(defaultContext, Metas.empty, function* () {
 			const kappa = yield* EB.Liquid.hole(NF.Constructors.Atom("Num"));
 			const result = witness("r", hole(kappa.val, x));
 			function* body() {
-				yield* VC.require(goal);
-				yield* VC.extend([result], VC.require(goal));
-				yield* VC.require(goal);
+				const before = yield* VC.require(goal);
+				const child = yield* infer(VC.bind([result], VC.require(goal)));
+				const after = yield* VC.require(goal);
+				return { ...VC.and(before, child, after), before, child, after };
 			}
-			return yield* VC.extend([argument, dependent], body());
+			return yield* VC.bind([argument, dependent], body());
 		});
-		const [before, child, after] = constraints;
-		assert(child.context.tag === "Extend");
-		expect(child.context.parent).toBe(before.context);
-		expect(after.context).toBe(before.context);
-		expect(constraints.map(simplify)).toEqual([
-			{ guards: [], goal: DSL.T },
-			{ guards: [{ owner: argument.binding, formula: eq(x, int(5)) }], goal: gt(add(x, int(1)), int(3)) },
-			{ guards: [], goal: DSL.T },
-		]);
+		assert(!Eff.failed(answer));
+		expect(answer.before.requirements).toEqual([]);
+		const [input] = answer.child.assignment.values();
+		expect(input.body).toEqual(DSL.implies(eq(x, int(5)), gt(add(x, int(1)), int(3))));
+		expect(answer.after.requirements).toEqual([]);
 	});
 
 	it("resolves the literal argument of withConfig and keeps the independent state obligation", () => {
-		const { constraints } = verify("withConfig");
-		const calls = constraints.filter(c => isMatching(Positive, c.goal));
-		expect(calls).toHaveLength(2);
-		const [state, key] = calls;
-		assert(isMatching(Assumed, state.goal) && isMatching(Assumed, key.goal));
-		const [hole] = key.goal.args;
-		expect(state.goal.args[0].arg.sort).toEqual(Build.uninterpreted("State"));
-		expect(state.goal.args[0].kappa).not.toBe(hole.kappa);
-		expect(simplify(state)).toEqual({ guards: [], goal: state.goal });
-		expect(Array.from(guards(key.context), g => g.formula)).toEqual([DSL.eq(hole.arg, Build.str("config"))]);
-		expect(simplify(key)).toEqual({
-			guards: [],
-			goal: DSL.eq(Build.hole(hole.kappa, Build.str("config")), Build.bool(true)),
-		});
+		const { vc, requirements } = verify("withConfig");
+		const [state, key] = requirements;
+		assert(state.tag === "Call" && key.tag === "Call");
+		expect(state.hole.kappa).not.toBe(key.hole.kappa);
+		expect(requirements).toMatchObject([
+			{ hole: { arg: { tag: "Var", sort: Build.uninterpreted("State") } }, guards: [] },
+			{ hole: { arg: Build.str("config") }, guards: [] },
+		]);
+		expect(Print.formula(vc)).toMatch(/\(= \S+ "config"\)/);
 	});
 
 	it.each([
@@ -128,16 +117,15 @@ describe("Deferred verification constraints", () => {
 		["declared", "invalid", "invalid"],
 		["withConfig", "unknown", "unknown"],
 	] as const)("checks %s with its scoped assignment", (name, before, after) => {
-		const { answer, constraints } = verify(name);
-		const assignment = solve(constraints);
-		expect(Validity.check(answer.vc).tag).toBe(before);
-		expect(Validity.check(answer.vc, assignment).tag).toBe(after);
+		const { vc, assignment } = verify(name);
+		expect(Validity.check(vc).tag).toBe(before);
+		expect(Validity.check(vc, assignment).tag).toBe(after);
 		if (after !== "valid") {
 			expect(assignment.size).toBe(0);
 			return;
 		}
-		assert(answer.vc.tag === "Forall");
-		const [state] = answer.vc.binders;
+		assert(vc.tag === "Forall");
+		const [state] = vc.binders;
 		const inferred = [...assignment.values()];
 		const psi = inferred.find(p => p.param.name === state.name);
 		expect(psi).toMatchObject({
@@ -169,7 +157,7 @@ function verify(name: string) {
 	const declaration = elaborateModule(source).declarations.find(d => d.name === name);
 	assert(declaration?.elaborated, declaration?.error);
 	const { tm, ty, ctx, registry } = declaration.elaborated;
-	const { answer, constraints } = VerificationServiceV2().letdec(name, tm, ty, ctx, registry);
+	const { answer } = VerificationServiceV2().letdec(name, tm, ty, ctx, registry);
 	assert(!Eff.failed(answer));
-	return { answer, constraints };
+	return answer;
 }

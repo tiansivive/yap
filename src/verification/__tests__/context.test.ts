@@ -12,19 +12,16 @@ describe("Logical levels", () => {
 		const outer = context(argument);
 		const inner = extend(outer, result, () => 0);
 
-		expect(lookup(outer, argument.binding.binder)).toEqual({ binding: argument.binding, level: 0 });
-		expect(lookup(inner, argument.binding.binder)).toEqual({
-			binding: argument.binding,
-			level: 0,
-			role: { tag: "Definition", name: "x", rhs: int(5) },
-		});
-		expect(lookup(inner, result.binding.binder)).toEqual({ binding: result.binding, level: 1 });
+		expect(outer.definitions.has("x")).toBe(false);
+		expect(lookup(inner, argument.binding.binder)).toBe(lookup(outer, argument.binding.binder));
+		expect(inner.definitions.get("x")?.rhs).toEqual(int(5));
+		expect(lookup(inner, result.binding.binder)?.level).toBe(1);
 	});
 
 	it.each([eq(x, y), eq(y, x)])("resolves aliases in either orientation to the inner witness ($#)", premise => {
 		const inner = witness("y", premise);
 		const scope = context(witness("x"), inner);
-		expect(lookup(scope, inner.binding.binder)?.role).toEqual({ tag: "Definition", name: "y", rhs: x });
+		expect(scope.definitions.get("y")?.rhs).toEqual(x);
 	});
 
 	it.each([hole(2, y), eq(y, int(5))])("keeps a reference outside its scope unresolved when a later binder has the same name ($#)", premise => {

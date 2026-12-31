@@ -104,7 +104,7 @@ let served = with Ask: (\p k -> k 7) in suspend @Ask ${value};
 		const core = C.Reset(bubble, { identity: D.foreign("Ask"), handler });
 		const { answer } = VerificationServiceV2().synth(core, ctx, Metas.empty);
 		assert(!Eff.failed(answer));
-		expect(Validity.check(answer[1].vc).tag).toBe(expected);
+		expect(Validity.check(answer.vc).tag).toBe(expected);
 	});
 
 	it.each([

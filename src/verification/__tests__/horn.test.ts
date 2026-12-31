@@ -5,7 +5,7 @@ import { context, contextAt, hole, local, solve, witness } from "./constraints";
 
 const { and, eq, gt, int, lt, x, y } = DSL;
 
-describe("Solving emitted Horn constraints", () => {
+describe("Discharging Horn requirements", () => {
 	it.each([and(gt(y, int(0)), eq(y, x)), and(eq(x, y), gt(y, int(0)))])("uses the same witness definition in the guard and goal ($#)", premise => {
 		const scope = context(witness("x", hole(1, x)), witness("y", premise));
 		const assignment = solve([{ context: scope, goal: gt(y, int(5)) }]);

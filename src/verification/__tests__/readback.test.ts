@@ -9,9 +9,8 @@ import { mkCtx } from "../../elaboration/inference/__tests__/util";
 import { run } from "../V2/effects";
 import { readback } from "../V2/logic/readback";
 import { formula, term } from "../V2/logic/translate";
-import * as Horn from "../horn";
 import { Build, DSL } from "../solver/ivl";
-import { contextAt, hole, local, witness } from "./constraints";
+import { contextAt, hole, local, solve, witness } from "./constraints";
 
 it("rebinds x in x < n and keeps the captured n", () => {
 	const num = NF.Constructors.Atom("Num");
@@ -43,7 +42,7 @@ it("closes requirements from different clauses over both captured locals", () =>
 		const locals = [local(n.name, 0, undefined, Build.Real), local(m.name, 1, undefined, Build.Real)];
 		const x = Build.var_("x", Build.Real);
 		const y = Build.var_("y", Build.Real);
-		const assignment = yield* Horn.solve([
+		const assignment = solve([
 			{ context: contextAt(kappa.lvl, ...locals, witness("x", hole(kappa.val, x), Build.Real)), goal: DSL.lt(n, x) },
 			{ context: contextAt(kappa.lvl, ...locals, witness("y", hole(kappa.val, y), Build.Real)), goal: DSL.lt(y, m) },
 		]);

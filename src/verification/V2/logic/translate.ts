@@ -28,7 +28,7 @@ import {
 import type { Elimination } from "@yap/shared/implicitness";
 import type { IVL } from "../../solver/ivl/types";
 import { Build } from "../../solver/ivl/build";
-import { reader, obligations, names, state, State, definitions, supply, type Verification } from "../effects";
+import { reader, names, state, State, definitions, supply, type Verification } from "../effects";
 import type { Hypothesis } from "../../solver/ivl/context";
 
 const BooleanExternal = { ...NF.Patterns.External, name: P.union(OP_EQ, OP_NEQ, OP_LT, OP_GT, OP_LTE, OP_GTE, OP_AND, OP_OR, OP_NOT, OP_LIVE) } as const;
@@ -424,12 +424,13 @@ export const scope = function* <A>(name: string, binder: EB.Binder, annotation: 
 	);
 };
 
-export const bindings = function* (target: { local: string } | { witness: string }, annotation: NF.Value): Verification<Hypothesis[]> {
+export const bindings = function* (target: { local: string } | { definition: string } | { witness: string }, annotation: NF.Value): Verification<Hypothesis[]> {
 	// Opening an existential adds a witness to the context, so record the local's position before we open its type.
 	const level = (yield* reader.ask()).env.length;
 	const binding = (sort: IVL.Sort): Hypothesis["binding"] =>
 		match(target)
 			.with({ local: P.string }, ({ local }) => ({ tag: "Local" as const, binder: { name: local, sort }, level }))
+			.with({ definition: P.string }, ({ definition }) => ({ tag: "Let" as const, binder: { name: definition, sort }, level }))
 			.with({ witness: P.string }, ({ witness }) => ({ tag: "Witness" as const, binder: { name: witness, sort } }))
 			.exhaustive();
 	return yield* open(annotation);
@@ -461,20 +462,6 @@ export const bindings = function* (target: { local: string } | { witness: string
 				return [{ binding: binding(yield* mkSort(type)) }];
 			});
 	}
-};
-
-export const quantify = function* ([entry, ...rest]: Hypothesis[], goal: IVL.Formula): Verification<IVL.Formula> {
-	if (!entry) {
-		return goal;
-	}
-	const {
-		binding: { binder },
-		premise,
-	} = entry;
-	const body = yield* quantify(rest, goal);
-	return yield* obligations.record(`quantify:${binder.name}`, Build.forall([binder], premise ? Build.implies(premise, body) : body), {
-		description: `Quantifying ${premise ? "refined" : "over"} ${binder.name}`,
-	});
 };
 
 const sortName = (s: IVL.Sort): string =>

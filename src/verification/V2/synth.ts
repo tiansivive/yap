@@ -8,15 +8,13 @@ import * as Row from "@yap/shared/rows";
 import * as Q from "@yap/shared/modalities/multiplicity";
 import { primopMapping, PrimOps } from "@yap/shared/lib/primitives";
 
-import type { IVL } from "../solver/ivl/types";
-import { Build } from "../solver/ivl/build";
-import type { SynthResult } from "./types";
+import type { SynthResult, VerificationArtefacts } from "./types";
 import { reader, logger, state, State, obligations, supply, VC, type Verification } from "./effects";
 import { noCapture } from "./utils/context";
 import { wrapPsiRequirement, extractModalities, selfify } from "./utils/refinements";
 import { infer } from "./infer";
 import { check } from "./check";
-import { formula, live, bindings, quantify, scope } from "./logic/translate";
+import { formula, live, bindings, scope } from "./logic/translate";
 
 export const synth = function* (term: EB.Term): Verification<SynthResult> {
 	yield* logger.enter();
@@ -42,7 +40,7 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 			const evaluated = yield* NF.evaluate(tm);
 			const predicate = yield* NF.reduce(liquid, evaluated, "Explicit");
 
-			return [selfified, { vc: yield* VC.require(yield* formula(predicate)) }] satisfies SynthResult;
+			return typed(selfified, yield* VC.require(yield* formula(predicate)));
 		})
 		.with({ type: "Var", variable: { type: "Free" } }, function* (tm) {
 			const entry = ctx.imports[tm.variable.name];
@@ -53,7 +51,7 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 			const modalities = yield* extractModalities(ty, ctx);
 			const evaluated = yield* NF.evaluate(tm);
 			const predicate = yield* NF.reduce(modalities.liquid, evaluated, "Explicit");
-			return [ty, { vc: yield* VC.require(yield* formula(predicate)) }] satisfies SynthResult;
+			return typed(ty, yield* VC.require(yield* formula(predicate)));
 		})
 		.with({ type: "Var", variable: { type: "Label" } }, function* ({ variable }) {
 			const type = ctx.labels[variable.name];
@@ -64,24 +62,24 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 			const modalities = yield* extractModalities(type, ctx);
 			const evaluated = yield* NF.evaluate(term);
 			const predicate = yield* NF.reduce(modalities.liquid, evaluated, "Explicit");
-			return [type, { vc: yield* VC.require(yield* formula(predicate)) }] satisfies SynthResult;
+			return typed(type, yield* VC.require(yield* formula(predicate)));
 		})
 		.with(EB.CtorPatterns.Vars.DepLabel, EB.CtorPatterns.Vars.NuLabel, function* ({ variable }) {
-			return [variable.annotation, { vc: Build.true_() }] satisfies SynthResult;
+			return typed(variable.annotation);
 		})
 		.with({ type: "Var", variable: { type: "Foreign" } }, function* (tm) {
 			const symbol = primopMapping[tm.variable.name] ?? tm.variable.name;
 			const entry = ctx.imports[symbol];
 			if (!entry) {
 				yield* logger.log("synth: foreign variable not found in imports", tm.variable.name);
-				return [NF.Any, { vc: Build.true_() }] satisfies SynthResult;
+				return typed(NF.Any);
 			}
 			const [, ty] = entry;
 			const selfified = yield* selfify(tm, ty);
 			const modalities = yield* extractModalities(selfified, ctx);
 			const evaluated = yield* NF.evaluate(tm);
 			const predicate = yield* NF.reduce(modalities.liquid, evaluated, "Explicit");
-			return [selfified, { vc: yield* VC.require(yield* formula(predicate)) }] satisfies SynthResult;
+			return typed(selfified, yield* VC.require(yield* formula(predicate)));
 		})
 		.with(
 			{ type: "Var", variable: { type: "Meta" } },
@@ -89,12 +87,12 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 			function* (tm) {
 				const entry = Metas.entry(registry, tm.variable.val);
 				const type = yield* selfify(tm, entry.annotation);
-				return [type, { vc: Build.true_() }] satisfies SynthResult;
+				return typed(type);
 			},
 		)
 		.with({ type: "Var" }, function* () {
 			yield* logger.log("synth: unsupported variable kind");
-			return [NF.Any, { vc: Build.true_() }] satisfies SynthResult;
+			return typed(NF.Any);
 		})
 		.with({ type: "Lit" }, function* (tm) {
 			const ann = match(tm.value)
@@ -114,19 +112,19 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 				quantity: Q.Many,
 				liquid: NF.Constructors.Lambda(freshName, "Explicit", closure, nf),
 			};
-			return [NF.Constructors.Modal(nf, modalities), { vc: Build.true_() }] satisfies SynthResult;
+			return typed(NF.Constructors.Modal(nf, modalities));
 		})
 		.with(EB.CtorPatterns.Pi, function* () {
-			return [NF.Type, { vc: Build.true_() }] satisfies SynthResult;
+			return typed(NF.Type);
 		})
 		.with(EB.CtorPatterns.Mu, function* () {
-			return [NF.Type, { vc: Build.true_() }] satisfies SynthResult;
+			return typed(NF.Type);
 		})
 		.with(EB.CtorPatterns.Sigma, function* () {
-			return [NF.Type, { vc: Build.true_() }] satisfies SynthResult;
+			return typed(NF.Type);
 		})
 		.with(EB.CtorPatterns.SigmaV2, function* () {
-			return [NF.Type, { vc: Build.true_() }] satisfies SynthResult;
+			return typed(NF.Type);
 		})
 		.with(EB.CtorPatterns.Nu, function* (tm) {
 			// TODO: lazy records, once some syntax can build one
@@ -139,43 +137,43 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 			const annotation = wrapPsiRequirement(binder);
 			const name = yield* supply.freshFrom(binding.variable);
 			const entries = yield* bindings({ local: name }, annotation);
-			const [bodyType, artefacts] = yield* VC.extend(entries, scope(name, binder, annotation, synth(body)));
-			const quoted = yield* NF.quote(ctx.env.length + 1, bodyType);
-			const type = match(yield* NF.view(bodyType))
+			const checked = yield* VC.bind(entries, scope(name, binder, annotation, synth(body)));
+			const quoted = yield* NF.quote(ctx.env.length + 1, checked.ty);
+			const type = match(yield* NF.view(checked.ty))
 				.with(NF.View.Sealed(NF.Patterns.Type), () => NF.Type)
 				.otherwise(() => NF.Constructors.Psi(binding.variable, requirement, NF.Constructors.Closure(ctx, quoted)));
-			const vc = yield* quantify(entries, artefacts.vc);
-			return [type, { vc }] satisfies SynthResult;
+			return typed(type, checked);
 		})
 		.with(EB.CtorPatterns.Lambda, function* (tm) {
 			const annotation = yield* NF.evaluate(tm.binding.annotation);
 			const name = yield* supply.freshFrom(tm.binding.variable);
-			const [bodyType, bodyArtefacts] = yield* scope(name, { type: "Pi", variable: tm.binding.variable }, annotation, synth(tm.body));
+			const entries = yield* bindings({ local: name }, annotation);
+			const checked = yield* VC.bind(entries, scope(name, { type: "Pi", variable: tm.binding.variable }, annotation, synth(tm.body)));
 			const icit = tm.binding.type === "Lambda" || tm.binding.type === "Pi" ? tm.binding.icit : "Explicit";
-			const bodyTypeQuoted = yield* NF.quote(ctx.env.length + 1, bodyType);
+			const bodyTypeQuoted = yield* NF.quote(ctx.env.length + 1, checked.ty);
 			const type = NF.Constructors.Pi(tm.binding.variable, icit, annotation, NF.Constructors.Closure(ctx, bodyTypeQuoted));
-			return [type, { vc: bodyArtefacts.vc }] satisfies SynthResult;
+			return typed(type, checked);
 		})
 		.with(EB.CtorPatterns.Variant, function* () {
-			return [NF.Type, { vc: Build.true_() }] satisfies SynthResult;
+			return typed(NF.Type);
 		})
 		.with(EB.CtorPatterns.Schema, function* () {
-			return [NF.Type, { vc: Build.true_() }] satisfies SynthResult;
+			return typed(NF.Type);
 		})
 		.with(EB.CtorPatterns.Tagged, function* ({ arg }) {
 			const value = EB.TaggedTerm.extract(arg.row);
 			assert(value, "Tagged synthesis expected __tag atom and payload fields");
 
-			const [payloadTy, artefacts] = yield* synth(value.payload);
-			const row = Row.Constructors.Extension<NF.Value, NF.Variable>(value.label, payloadTy, Row.Constructors.Empty());
-			return [NF.Constructors.Variant(row), artefacts] satisfies SynthResult;
+			const payload = yield* synth(value.payload);
+			const row = Row.Constructors.Extension<NF.Value, NF.Variable>(value.label, payload.ty, Row.Constructors.Empty());
+			return typed(NF.Constructors.Variant(row), payload);
 		})
 		.with(EB.CtorPatterns.Struct, function* (struct) {
-			const { row, vc } = yield* synthStructRow(struct.arg.row);
-			return [NF.Constructors.Schema(row), { vc }] satisfies SynthResult;
+			const fields = yield* synthStructRow(struct.arg.row);
+			return typed(NF.Constructors.Schema(fields.row), fields);
 		})
 		.with(EB.CtorPatterns.Row, function* () {
-			return [NF.Row, { vc: Build.true_() }] satisfies SynthResult;
+			return typed(NF.Row);
 		})
 
 		.with({ type: "App" }, function* (tm) {
@@ -197,8 +195,8 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 					})
 					.with(NF.View.Sealed({ type: "Existential" }), function* ({ value: ex }) {
 						const name = yield* supply.freshFrom(ex.variable);
-						const [out, artefacts] = yield* scope(name, { type: "Pi", variable: ex.variable }, ex.annotation, incorporate(arg, ex.body.value));
-						return [NF.Constructors.Exists(ex.variable, ex.annotation, { ctx, value: out }), artefacts] satisfies SynthResult;
+						const body = yield* scope(name, { type: "Pi", variable: ex.variable }, ex.annotation, incorporate(arg, ex.body.value));
+						return typed(NF.Constructors.Exists(ex.variable, ex.annotation, { ctx, value: body.ty }), body);
 					})
 					.with(NF.View.Sealed(NF.Patterns.Psi), function* ({ value: psi }) {
 						assert(tm.icit === "Psi", "State binders consume state applications");
@@ -218,31 +216,31 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 						const value = yield* reader.local(_ => ctx, NF.evaluate(arg));
 						const out = yield* NF.apply(binder, closure, value);
 						if (!binder.requirement) {
-							return [out, artefacts] satisfies SynthResult;
+							return typed(out, artefacts);
 						}
 						const required = yield* NF.reduce(binder.requirement, value, "Explicit");
-						const vc = yield* VC.require(yield* formula(required));
-						return [out, { vc: Build.and(artefacts.vc, vc) }] satisfies SynthResult;
+						const requirement = yield* VC.require(yield* formula(required));
+						return typed(out, VC.and(artefacts, requirement));
 					})
 					.with(NF.View.Sealed(NF.Patterns.Pi), function* ({ value: pi }) {
-						const { vc, nf } = yield* reader.local(_ => ctx, check(arg, pi.binder.annotation));
+						const artefacts = yield* reader.local(_ => ctx, check(arg, pi.binder.annotation));
 
 						const evaluatedArg = yield* reader.local(_ => ctx, NF.evaluate(arg));
 						const result = yield* NF.apply(pi.binder, pi.closure, evaluatedArg);
 						const out = foreignCall(tm) ? yield* reader.local(() => ctx, selfify(tm, result)) : result;
 
-						return [NF.Constructors.Exists(pi.binder.variable, nf ?? pi.binder.annotation, { value: out, ctx: localCtx }), { vc }] satisfies SynthResult;
+						const ty = NF.Constructors.Exists(pi.binder.variable, artefacts.nf ?? pi.binder.annotation, { value: out, ctx: localCtx });
+						return typed(ty, artefacts);
 					})
 					.otherwise(function* () {
 						throw new Error("Function application expected a Pi type");
 					});
 			};
 
-			const [fnTy, fnArtefacts] = yield* synth(tm.func);
-			const forced = yield* NF.force(fnTy);
-			const [outTy, appArtefacts] = yield* incorporate(tm.arg, forced);
-			const combinedVc = Build.and(fnArtefacts.vc, appArtefacts.vc);
-			return [outTy, { vc: combinedVc }] satisfies SynthResult;
+			const fn = yield* synth(tm.func);
+			const forced = yield* NF.force(fn.ty);
+			const applied = yield* incorporate(tm.arg, forced);
+			return typed(applied.ty, VC.and(fn, applied));
 		})
 		.with({ type: "Block" }, function* (block) {
 			const recurse = function* (statements: EB.Statement[]): Verification<SynthResult> {
@@ -252,9 +250,9 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 
 				const [current, ...rest] = statements;
 				if (current.type === "Expression") {
-					const [, exprArtefacts] = yield* synth(current.value);
-					const [ty, restArtefacts] = yield* recurse(rest);
-					return [ty, { vc: Build.and(exprArtefacts.vc, restArtefacts.vc) }] satisfies SynthResult;
+					const expression = yield* synth(current.value);
+					const body = yield* recurse(rest);
+					return typed(body.ty, VC.and(expression, body));
 				}
 
 				if (current.type !== "Let") {
@@ -264,19 +262,18 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 				const outer = yield* reader.ask();
 				const name = yield* supply.freshFrom(current.variable);
 				const binder = { type: "Let", variable: current.variable } as const;
-				const artefacts = yield* scope(name, binder, current.annotation, infer(check(current.value, current.annotation)));
-				const retained = artefacts.nf ?? current.annotation;
-				const entries = yield* bindings({ local: name }, retained);
-				const [ty, restArtefacts] = yield* VC.extend(entries, scope(name, binder, retained, recurse(rest)));
-				const quantified = yield* quantify(entries, restArtefacts.vc);
-				const existential = NF.Constructors.Exists(current.variable, retained, { ctx: outer, value: ty });
-				return [existential, { vc: Build.and(artefacts.vc, quantified) }] satisfies SynthResult;
+				const definition = yield* scope(name, binder, current.annotation, infer(check(current.value, current.annotation)));
+				const retained = definition.nf ?? current.annotation;
+				const entries = yield* bindings({ definition: name }, retained);
+				const body = yield* VC.bind(entries, scope(name, binder, retained, recurse(rest)));
+				const existential = NF.Constructors.Exists(current.variable, retained, { ctx: outer, value: body.ty });
+				return typed(existential, VC.and(definition, body));
 			};
 
 			return yield* recurse(block.statements);
 		})
 		.with(EB.CtorPatterns.Proj, function* (proj) {
-			const [baseTy, baseArtefacts] = yield* synth(proj.term);
+			const base = yield* synth(proj.term);
 			const projected = function* (label: string, ty: NF.Value): Verification<NF.Value> {
 				const viewed = yield* NF.view(ty);
 				return yield* match(viewed)
@@ -330,13 +327,13 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 					});
 			};
 
-			const outTy = yield* projected(proj.label, baseTy);
-			return [outTy, { vc: baseArtefacts.vc }] satisfies SynthResult;
+			const outTy = yield* projected(proj.label, base.ty);
+			return typed(outTy, base);
 		})
 		.with(EB.CtorPatterns.Inj, function* (inj) {
-			const [baseTy, baseArtefacts] = yield* synth(inj.term);
-			const [valueTy, valueArtefacts] = yield* synth(inj.value);
-			const payloadTy = yield* NF.force(valueTy);
+			const base = yield* synth(inj.term);
+			const payload = yield* synth(inj.value);
+			const payloadTy = yield* NF.force(payload.ty);
 
 			const injected = function* (label: string, ty: NF.Value): Verification<NF.Value> {
 				const viewed = yield* NF.view(ty);
@@ -406,31 +403,30 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 					});
 			};
 
-			const outTy = yield* injected(inj.label, baseTy);
-			const combinedVc = Build.and(baseArtefacts.vc, valueArtefacts.vc);
-			return [outTy, { vc: combinedVc }] satisfies SynthResult;
+			const outTy = yield* injected(inj.label, base.ty);
+			return typed(outTy, VC.and(base, payload));
 		})
 
 		.with({ type: "Ann" }, function* (tm) {
 			const ann = yield* NF.evaluate(tm.ann);
 			const artefacts = yield* check(tm.term, ann);
-			return [ann, artefacts] satisfies SynthResult;
+			return typed(ann, artefacts);
 		})
 		.with({ type: "Reset", handling: P.nonNullable }, function* ({ term, handling }) {
-			const [annotation, identityArtefacts] = yield* synth(handling.identity);
-			const [, handlerArtefacts] = yield* synth(handling.handler);
-			const identity = yield* NF.evaluate(handling.identity);
+			const identity = yield* synth(handling.identity);
+			const handler = yield* synth(handling.handler);
+			const value = yield* NF.evaluate(handling.identity);
 			const current = yield* state.ask();
-			const extended = yield* State.insert(current, identity, annotation);
-			const [type, bodyArtefacts] = yield* state.local(() => extended, synth(term));
-			return [type, { vc: Build.and(identityArtefacts.vc, handlerArtefacts.vc, bodyArtefacts.vc) }] satisfies SynthResult;
+			const extended = yield* State.insert(current, value, identity.ty);
+			const body = yield* state.local(() => extended, synth(term));
+			return typed(body.ty, VC.and(identity, handler, body));
 		})
 		.with({ type: "Reset" }, function* (tm) {
 			return yield* synth(tm.term);
 		})
 		.with({ type: "Shift" }, function* () {
 			yield* logger.log("synth: shift expression treated as opaque (stub)");
-			return [NF.Any, { vc: Build.true_() }] satisfies SynthResult;
+			return typed(NF.Any);
 		})
 		.with({ type: "Bubble" }, function* (tm) {
 			const carrier = function* (type: NF.Value): Verification<[NF.Value, NF.Value]> {
@@ -444,15 +440,16 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 						throw new Error("Suspension requires an Effect carrier");
 					});
 			};
-			const [type, identityArtefacts] = yield* synth(tm.identity);
-			const [payload, result] = yield* carrier(type);
-			const payloadArtefacts = yield* check(tm.payload, payload);
+			const identity = yield* synth(tm.identity);
+			const [payload, result] = yield* carrier(identity.ty);
+			const checked = yield* check(tm.payload, payload);
 			const annotation = yield* NF.evaluate(tm.ann);
-			const identity = yield* NF.evaluate(tm.identity);
+			const value = yield* NF.evaluate(tm.identity);
 			const current = yield* state.ask();
-			const available = yield* live(current, payload, result, identity);
-			const vc = yield* obligations.record("suspend.live", yield* VC.require(available));
-			return [annotation, { vc: Build.and(identityArtefacts.vc, payloadArtefacts.vc, vc) }] satisfies SynthResult;
+			const available = yield* live(current, payload, result, value);
+			const requirement = yield* VC.require(available);
+			yield* obligations.record("suspend.live", requirement.vc);
+			return typed(annotation, VC.and(identity, checked, requirement));
 		})
 		.otherwise(function* () {
 			throw new Error("synth: case not implemented for term " + run(() => EB.Display.Term(term)));
@@ -460,35 +457,35 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 
 	yield* logger.log(
 		"Synthesized type",
-		run(() => NF.display(result[0])),
+		run(() => NF.display(result.ty)),
 	);
 	yield* logger.exit();
 	return result;
 };
 
-type StructRow = { row: NF.Row; vc: IVL.Formula };
+function typed(ty: NF.Value, { vc, requirements }: VerificationArtefacts = VC.trivial): SynthResult {
+	return { ty, vc, requirements };
+}
+
+type StructRow = { row: NF.Row } & VerificationArtefacts;
 
 const synthStructRow = function* (row: EB.Row): Verification<StructRow> {
 	return yield* match(row)
 		.with(Row.Patterns.NonEmpty, function* ({ entries: [{ label, value }, ...remaining] }) {
-			const [ty, artefacts] = yield* synth(value);
-			const fieldCtx = yield* reader.ask();
+			const field = yield* synth(value);
 			const fieldValue = yield* NF.evaluate(value);
-			const restResult = yield* reader.local(
-				c => EB.extendSigma(EB.extendLabel(c, label, ty), Row.Constructors.Extension(label, fieldValue, Row.Constructors.Empty())),
+			const rest = yield* reader.local(
+				c => EB.extendSigma(EB.extendLabel(c, label, field.ty), Row.Constructors.Extension(label, fieldValue, Row.Constructors.Empty())),
 				synthStructRow(Row.Constructors.Row(remaining, row.tail)),
 			);
-			return {
-				row: Row.Constructors.Extension(label, ty, restResult.row),
-				vc: Build.and(artefacts.vc, restResult.vc),
-			} satisfies StructRow;
+			return { row: Row.Constructors.Extension(label, field.ty, rest.row), ...VC.and(field, rest) } satisfies StructRow;
 		})
 		.with(Row.Patterns.Tail, function* ({ tail }) {
 			const currentCtx = yield* reader.ask();
-			return { row: Row.Constructors.Variable(toNFVariable(currentCtx, tail)), vc: Build.true_() } satisfies StructRow;
+			return { row: Row.Constructors.Variable(toNFVariable(currentCtx, tail)), ...VC.trivial } satisfies StructRow;
 		})
 		.otherwise(function* () {
-			return { row: Row.Constructors.Empty(), vc: Build.true_() } satisfies StructRow;
+			return { row: Row.Constructors.Empty(), ...VC.trivial } satisfies StructRow;
 		});
 };
 

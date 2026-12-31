@@ -5,10 +5,11 @@ import * as M from "@yap/elaboration/shared/effects";
 
 import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
-import { getMonoid } from "fp-ts/Array";
-import { type Constraint, type Context, type Hypothesis, conjuncts, empty, extend } from "../solver/ivl/context";
+import * as Horn from "../horn";
+import { Build } from "../solver/ivl/build";
+import { type Context, type Hypothesis, empty, extend } from "../solver/ivl/context";
 import type { IVL } from "../solver/ivl/types";
-import type { Obligation } from "./types";
+import type { Obligation, VerificationArtefacts } from "./types";
 import { P } from "ts-pattern";
 
 /*
@@ -170,18 +171,35 @@ export const state = Eff.reader<NF.Value, "VC.State">("VC.State");
 export const definitions = Eff.reader<ReadonlyMap<number, NF.Value>, "VC.Definitions">("VC.Definitions");
 
 export const hypotheses = Eff.reader<Context, "VC.Hypotheses">("VC.Hypotheses");
-export const constraints = Eff.writer(getMonoid<Constraint>());
 
 export const VC = {
-	extend: function* <A>(entries: readonly Hypothesis[], body: Verification<A>): Verification<A> {
-		const registry = yield* Metas.registry.get();
-		const createdAt = (kappa: IVL.Kappa) => Metas.entry(registry, kappa).meta.lvl;
-		return yield* hypotheses.local(parent => entries.reduce((scope, entry) => extend(scope, entry, createdAt), parent), body);
+	trivial: { vc: Build.true_(), requirements: [] } satisfies VerificationArtefacts,
+
+	and(...parts: VerificationArtefacts[]): VerificationArtefacts {
+		return { vc: Build.and(...parts.map(p => p.vc)), requirements: parts.flatMap(p => p.requirements) };
 	},
-	require: function* (goal: IVL.Formula): Verification<IVL.Formula> {
+
+	*require(goal: IVL.Formula): Verification<VerificationArtefacts> {
 		const context = yield* hypotheses.ask();
-		yield* constraints.tell(conjuncts(goal).map(part => ({ context, goal: part })));
-		return goal;
+		return { vc: goal, requirements: Horn.requireGoal(context, goal) };
+	},
+
+	*bind<A extends VerificationArtefacts>([entry, ...rest]: readonly Hypothesis[], body: Verification<A>): Verification<A> {
+		if (!entry) {
+			return yield* body;
+		}
+		const parent = yield* hypotheses.ask();
+		const registry = yield* Metas.registry.get();
+		const context = extend(parent, entry, kappa => Metas.entry(registry, kappa).meta.lvl);
+		const result = yield* hypotheses.local(() => context, VC.bind(rest, body));
+
+		const { binding: { binder }, premise } = entry;
+		const vc = Build.forall([binder], premise ? Build.implies(premise, result.vc) : result.vc);
+		yield* obligations.record(`quantify:${binder.name}`, vc, {
+			description: `Quantifying ${premise ? "refined" : "over"} ${binder.name}`,
+		});
+		const requirements = Horn.discharge(context, result.requirements);
+		return { ...result, vc, requirements };
 	},
 };
 
@@ -211,7 +229,6 @@ export type Verification<A> = Eff.Eff<
 	| Eff.Actions<typeof state>
 	| Eff.Actions<typeof definitions>
 	| Eff.Actions<typeof hypotheses>
-	| Eff.Actions<typeof constraints>
 	| Eff.Actions<typeof except>
 	| LoggerActions
 	| RecordAction
@@ -256,13 +273,12 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		const outer = yield* Eff.traverse([...ctx.env].reverse(), entry => supply.freshFrom(entry.name.variable));
 		return yield* names.local(() => new Map(outer.map((name, lvl) => [lvl, name])), program());
 	};
-	const [answer, , registrySnapshot, , , collected, emitted] = Eff.run(initialized, [
+	const [answer, , registrySnapshot, , , collected] = Eff.run(initialized, [
 		reader.handlers(context),
 		Metas.registry.handlers(registry),
 		except.handlers(),
 		logger.handlers(options.logging ?? false),
 		obligations.handlers(),
-		constraints.handlers(),
 		hypotheses.handlers(empty),
 		supply.handlers(),
 		names.handlers(new Map()),
@@ -271,5 +287,5 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		M.supply.handlers({ meta: Object.values(registry).reduce((max, entry) => Math.max(max, entry.meta.val), 0) }),
 	]);
 
-	return { answer, obligations: collected, constraints: emitted.slice(), registry: registrySnapshot } as const;
+	return { answer, obligations: collected, registry: registrySnapshot } as const;
 };

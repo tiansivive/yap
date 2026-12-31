@@ -1,13 +1,15 @@
+import type * as Horn from "../horn";
 import type * as NF from "@yap/elaboration/normalization";
 import type { IVL } from "../solver/ivl/types";
 import type { Verification } from "./effects";
 
 export type VerificationArtefacts = {
 	vc: IVL.Formula;
+	requirements: Horn.Requirements;
 	nf?: NF.Value;
 };
 
-export type SynthResult = [NF.Value, VerificationArtefacts];
+export type SynthResult = VerificationArtefacts & { ty: NF.Value };
 
 export type VerificationResult<T = VerificationArtefacts> = Verification<T>;
 

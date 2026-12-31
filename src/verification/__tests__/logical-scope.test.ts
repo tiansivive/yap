@@ -65,11 +65,11 @@ describe("Logical binder identities", () => {
 			return [yield* subtype(ty, ty), yield* subtype(ty, ty)];
 		});
 		assert(!Eff.failed(answer));
-		const [first, second] = answer.map(binders);
+		const [first, second] = answer.map(result => binders(result.vc));
 
 		expect(first.length).toBeGreaterThan(0);
 		expect(first.filter(name => second.includes(name))).toEqual([]);
-		answer.forEach(vc => expect(Validity.check(vc).tag).toBe("valid"));
+		answer.forEach(({vc}) => expect(Validity.check(vc).tag).toBe("valid"));
 	});
 
 	it("preserves the identities of bound function heads", () => {

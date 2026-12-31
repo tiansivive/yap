@@ -1,8 +1,6 @@
-import * as Eff from "@yap/utils/effects";
-import * as RM from "fp-ts/ReadonlyMap";
 import * as Horn from "../horn";
 import { Build, type IVL } from "../solver/ivl";
-import { empty, extend, type Hypothesis } from "../solver/ivl/context";
+import { empty, extend, remaining, resolved, type Context, type Hypothesis } from "../solver/ivl/context";
 import * as Simplify from "../solver/ivl/simplify";
 
 export function context(...entries: Hypothesis[]) {
@@ -25,12 +23,21 @@ export function hole(kappa: IVL.Kappa, arg: IVL.Term) {
 	return Build.atom("=", Build.hole(kappa, arg), Build.bool(true));
 }
 
-export function simplify(clause: Horn.Constraint) {
-	const [result] = Eff.run(() => Simplify.implication(clause), [Simplify.env.handlers(RM.empty)]);
-	return result;
+type Case = { context: Context; goal: IVL.Formula };
+
+export function simplify({context, goal}: Case) {
+	const reduced = Simplify.reduce(goal, context.definitions);
+	if(context.issue || !resolved(context, reduced)) {
+		return {guards: context.guards.map(g => g.original), goal};
+	}
+	const guards = remaining(context).map(g => ({owner: g.original.owner, formula: g.reduced.value}));
+	return {guards, goal: reduced.value};
 }
 
-export function solve(clauses: readonly Horn.Constraint[]) {
-	const [assignment] = Eff.run(() => Horn.solve(clauses), []);
-	return assignment;
+export function solve(cases: readonly Case[]) {
+	return Horn.solve(cases.flatMap(({context, goal}) => close(context, Horn.requireGoal(context, goal))));
+}
+
+function close(context: Context, requirements: Horn.Requirements): Horn.Requirements {
+	return context.tag === "Empty" ? requirements : close(context.parent, Horn.discharge(context, requirements));
 }
