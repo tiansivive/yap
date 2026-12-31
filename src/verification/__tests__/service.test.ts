@@ -35,9 +35,34 @@ describe("Verification scope", () => {
 		assert(g && f);
 		const [kappa, y] = g;
 		const actual = Build.var_(f.param.name, Build.Real);
-		expect(calls(constraints).map(c => c.hole)).toContainEqual(Build.hole(kappa, actual));
+		expect(calls(constraints).map(c => c.hole)).toContainEqual(expect.objectContaining({ kappa, arg: actual }));
 		expect(y.body).toEqual(DSL.lt(Build.num(0, Build.Real), Build.var_(y.param.name, Build.Real)));
 		expect(f.body).toEqual(DSL.lt(Build.num(0, Build.Real), actual));
+	});
+
+	it.each([
+		[4, "valid"],
+		[5, "invalid"],
+	] as const)("checks the captured first argument of g 5 %s", (arg, expected) => {
+		const { validity } = verify(String.raw`${below} let f = { let g = \x y -> below x y; return g 5 ${arg}; };`);
+		expect(validity.tag).toBe(expected);
+	});
+
+	it("specializes the second precondition of g 5 z at the first argument", () => {
+		const { assignment, validity } = verify(String.raw`${below} let f = \z -> {let g = \x y -> below x y; return g 5 z; };`);
+		expect(validity.tag).toBe("valid");
+		const input = [...assignment.values()].find(p => p.param.name.startsWith("z!"));
+		assert(input);
+		expect(input.body).toEqual(DSL.lt(Build.var_(input.param.name, Build.Real), Build.num(5, Build.Real)));
+		expect(input.captures.size).toBe(0);
+	});
+
+	it("carries a numeric argument across an earlier callback in the local function", () => {
+		const { assignment, validity } = verify(String.raw`${below} let f = \z -> {let g = \x (h: Num -> Num) y -> below x y; return g 5 (\a -> a) z; };`);
+		expect(validity.tag).toBe("valid");
+		const input = [...assignment.values()].find(p => p.param.name.startsWith("z!"));
+		assert(input);
+		expect(input.body).toEqual(DSL.lt(Build.var_(input.param.name, Build.Real), Build.num(5, Build.Real)));
 	});
 
 	it.each([String.raw`let f = \n -> (5 : Num [| \v -> v < n |]);`, String.raw`${below} let f = \n -> below n 5;`])(

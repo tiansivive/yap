@@ -169,6 +169,7 @@ export const names = Eff.reader<ReadonlyMap<number, string>, "VC.Names">("VC.Nam
 export const state = Eff.reader<NF.Value, "VC.State">("VC.State");
 export const definitions = Eff.reader<ReadonlyMap<number, NF.Value>, "VC.Definitions">("VC.Definitions");
 
+export const argumentsByPredicate = Eff.reader<ReadonlyMap<IVL.Kappa, IVL.Hole["env"]>, "VC.Arguments">("VC.Arguments");
 export const hypotheses = Eff.reader<Context, "VC.Hypotheses">("VC.Hypotheses");
 
 export const VC = {
@@ -226,6 +227,7 @@ export type Verification<A> = Eff.Eff<
 	| Eff.Actions<typeof M.supply>
 	| Eff.Actions<typeof state>
 	| Eff.Actions<typeof definitions>
+	| Eff.Actions<typeof argumentsByPredicate>
 	| Eff.Actions<typeof hypotheses>
 	| Eff.Actions<typeof except>
 	| LoggerActions
@@ -278,6 +280,7 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		logger.handlers(options.logging ?? false),
 		obligations.handlers(),
 		hypotheses.handlers(empty),
+		argumentsByPredicate.handlers(new Map()),
 		supply.handlers(),
 		names.handlers(new Map()),
 		state.handlers(options.state ?? NF.Constructors.Neutral("Sealed", NF.Constructors.External(State.heads.empty, context.ffi[State.heads.empty]))),

@@ -13,7 +13,7 @@ import { reader, logger, state, State, obligations, supply, VC, type Verificatio
 import { noCapture } from "./utils/context";
 import { wrapPsiRequirement, extractModalities, selfify } from "./utils/refinements";
 import { check } from "./check";
-import { formula, live, bindings, scope } from "./logic/translate";
+import { argument, formula, live, bindings, scope } from "./logic/translate";
 
 export const synth = function* (term: EB.Term): Verification<SynthResult> {
 	yield* logger.enter();
@@ -218,11 +218,12 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 							return typed(out, artefacts);
 						}
 						const required = yield* NF.reduce(binder.requirement, value, "Explicit");
-						const requirement = yield* VC.require(yield* formula(required));
+						const phi = yield* argument(binder.requirement, closure, formula(required));
+						const requirement = yield* VC.require(phi);
 						return typed(out, VC.and(artefacts, requirement));
 					})
 					.with(NF.View.Sealed(NF.Patterns.Pi), function* ({ value: pi }) {
-						const artefacts = yield* reader.local(_ => ctx, check(arg, pi.binder.annotation));
+						const artefacts = yield* reader.local(_ => ctx, argument(pi.binder.annotation, pi.closure, check(arg, pi.binder.annotation)));
 
 						const evaluatedArg = yield* reader.local(_ => ctx, NF.evaluate(arg));
 						const result = yield* NF.apply(pi.binder, pi.closure, evaluatedArg);

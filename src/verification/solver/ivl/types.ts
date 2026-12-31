@@ -14,7 +14,7 @@ export namespace IVL {
 	export type RowTerm = { tag: "Empty" } | { tag: "Extend"; label: string; value: Term; rest: RowTerm } | { tag: "Var"; name: string };
 
 	export type Kappa = number;
-	export type Hole = { tag: "Hole"; kappa: Kappa; arg: Term };
+	export type Hole = { tag: "Hole"; kappa: Kappa; arg: Term; env: ReadonlyMap<number, Term> };
 
 	// Horn keeps the complete application. Solver preparation projects its logical arguments.
 	export type App = { tag: "App"; head: Term; args: Term[]; sort: Sort; erased?: number[]; icit?: Elimination };

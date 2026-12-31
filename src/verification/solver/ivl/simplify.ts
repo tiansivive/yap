@@ -64,7 +64,10 @@ function* term(input: IVL.Term): Simplification<IVL.Term> {
 		})
 		.with(Patterns.Term.Hole, function* (hole) {
 			const arg = yield* term(hole.arg);
-			const value = Build.hole(hole.kappa, arg.value);
+			const captured = yield* Eff.traverse([...hole.env], function* ([level, actual]) {
+				return [level, (yield* term(actual)).value] as const;
+			});
+			const value = Build.hole(hole.kappa, arg.value, new Map(captured));
 			return { value, refs: arg.refs.concat(value) };
 		})
 		.with(Patterns.Term.App, function* (app) {

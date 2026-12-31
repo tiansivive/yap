@@ -44,7 +44,7 @@ function infer(parameters: Parameters, goals: readonly Constraint[]): Assignment
 			if (!predicate || !parameters[hole.kappa].some(declared)) {
 				return [];
 			}
-			const instance = Gamma.constraints(constraint.context, apply(predicate, hole.arg));
+			const instance = Gamma.constraints(constraint.context, apply(predicate, hole));
 			return [[constraint, instance.filter(needsProof)] as const];
 		}),
 	);
@@ -81,8 +81,12 @@ function declared({ parameter, createdAt }: Assumption) {
 	return parameter.tag === "Local" && parameter.level === createdAt;
 }
 
-function apply({ param, body }: Predicate, arg: IVL.Term) {
-	return Simplify.Run.formula(body, new Map([[param.name, arg]]));
+export function apply({ param, body, captures }: Predicate, { arg, env }: IVL.Hole) {
+	const bindings = [...captures].flatMap(([name, level]) => {
+		const actual = env.get(level);
+		return actual ? [[name, actual] as const] : [];
+	});
+	return Simplify.Run.formula(body, new Map(bindings.concat([[param.name, arg]])));
 }
 
 function needsProof({ context, goal: { formula } }: Constraint) {
@@ -149,7 +153,7 @@ function combine(param: IVL.Binder, bounds: readonly Predicate[]): Predicate {
 		if (bound.param.name === param.name) {
 			return bound.body;
 		}
-		return apply(bound, arg);
+		return Simplify.Run.formula(bound.body, new Map([[bound.param.name, arg]]));
 	});
 	const captures = new Map(bounds.flatMap(d => Array.from(d.captures)));
 	const body = bodies.length === 1 ? bodies[0] : Build.and(...bodies);

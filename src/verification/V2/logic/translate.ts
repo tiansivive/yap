@@ -1,4 +1,7 @@
-import { match, P } from "ts-pattern";
+import * as N from "fp-ts/number";
+import * as RM from "fp-ts/ReadonlyMap";
+import { takeWhile } from "lodash";
+import { isMatching, match, P } from "ts-pattern";
 
 import * as Eff from "@yap/utils/effects";
 
@@ -28,7 +31,7 @@ import {
 import type { Elimination } from "@yap/shared/implicitness";
 import type { IVL } from "../../solver/ivl/types";
 import { Build } from "../../solver/ivl/build";
-import { reader, names, state, State, definitions, supply, type Verification } from "../effects";
+import { reader, names, state, State, definitions, supply, argumentsByPredicate, type Verification } from "../effects";
 import type { Hypothesis } from "../../solver/ivl/context";
 
 const BooleanExternal = { ...NF.Patterns.External, name: P.union(OP_EQ, OP_NEQ, OP_LT, OP_GT, OP_LTE, OP_GTE, OP_AND, OP_OR, OP_NOT, OP_LIVE) } as const;
@@ -182,7 +185,8 @@ const application = function* (nf: NF.Value, input: IVL.Term, icit: Elimination)
 		.with(NF.Patterns.Flex, function* ({ variable }) {
 			const entry = Metas.lookup(yield* Metas.registry.get(), variable.val);
 			if (entry?.kind === "Predicate") {
-				return Build.hole(entry.meta.val, input);
+				const env = yield* argumentsByPredicate.asks(args => args.get(entry.meta.val));
+				return Build.hole(entry.meta.val, input, env);
 			}
 			throw new Error(`Expected a predicate in function position, found ${entry?.kind ?? "unregistered"} meta ?${variable.val}`);
 		})
@@ -216,7 +220,15 @@ const external = function* ({ name, args, binders }: NF.External): Verification<
 	return Build.app(head, yield* Eff.traverse(args, term), yield* mkSort(type), erased);
 };
 
-export const term = function* (nf: NF.Value): Verification<IVL.Term> {
+export function* term(nf: NF.Value): Verification<IVL.Term> {
+	const result = yield* firstOrder(nf);
+	if (!result) {
+		throw new Error("Unsupported expression type in verification");
+	}
+	return result;
+}
+
+function* firstOrder(nf: NF.Value): Verification<IVL.Term | undefined> {
 	const ctx = yield* reader.ask();
 	/* The kind is set aside on purpose: it says why a value is stuck, and a term encodes only its structure. */
 	const { value: structure } = yield* NF.view(nf);
@@ -322,10 +334,8 @@ export const term = function* (nf: NF.Value): Verification<IVL.Term> {
 			},
 		)
 		.with(NF.Patterns.External, external)
-		.otherwise(function* () {
-			throw new Error("Unsupported expression type in verification");
-		});
-};
+		.otherwise(() => Eff.of(undefined));
+}
 
 export const formula = function* (nf: NF.Value): Verification<IVL.Formula> {
 	/* As in `term`, the kind is set aside: a formula encodes only the structure. */
@@ -410,6 +420,23 @@ const nameAt = (bound: ReadonlyMap<number, string>, lvl: number): string =>
 			throw new Error(`No IVL name for the variable at level ${lvl}`);
 		})
 		.otherwise(name => name);
+
+// In g 5 z, the closure for g's second parameter still binds the first to 5.
+// Reducing the open refinement gives just κ(z), so keep the earlier arguments at their lexical levels.
+export function* argument<A>(domain: NF.Value, { ctx }: NF.Closure, program: Verification<A>): Verification<A> {
+	const { value } = yield* NF.view(domain);
+	const predicate = value.type === "Modal" ? (yield* NF.view(value.modalities.liquid)).value : value;
+	if (!isMatching(NF.Patterns.Flex, predicate)) {
+		return yield* program;
+	}
+	const applied = takeWhile(ctx.env, entry => entry.name.type === "Pi" || entry.name.type === "Psi");
+	const actuals = yield* Eff.traverse(applied, function* (entry, index) {
+		const actual = yield* firstOrder(entry.nf);
+		return actual ? [[ctx.env.length - 1 - index, actual] as const] : [];
+	});
+	const bind = RM.upsertAt(N.Eq)<IVL.Hole["env"]>(predicate.variable.val, new Map(actuals.flat()));
+	return yield* argumentsByPredicate.local(bind, program);
+}
 
 export const scope = function* <A>(name: string, binder: EB.Binder, annotation: NF.Value, program: Verification<A>): Verification<A> {
 	const lvl = (yield* reader.ask()).env.length;
