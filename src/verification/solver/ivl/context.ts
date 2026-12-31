@@ -42,7 +42,9 @@ export function extend(parent: Context, hypothesis: Hypothesis, createdAt: (kapp
 		issue: parent.variables.has(name) ? "Duplicate binder" : parent.issue,
 	};
 	const parts = premise ? conjuncts(premise).map(formula => ({ owner: binding, formula })) : [];
-	const context = parts.reduce((scope, part) => introduce(scope, part, createdAt), child);
+	const introduced = parts.reduce((scope, part) => introduce(scope, part, createdAt), child);
+	const assumptions = introduced.assumptions.filter(a => !introduced.definitions.has(a.param.name));
+	const context = { ...introduced, assumptions };
 
 	// A result can fix an earlier argument x = 5, or assume κ(x) and make x a parameter again.
 	// Only those changes can affect a premise we already simplified in the parent.
@@ -96,7 +98,7 @@ function introduce(context: Extension, guard: Guard, createdAt: (kappa: IVL.Kapp
 				...context,
 				variables: parameter(context.variables),
 				assumptions: context.assumptions.concat(assumption),
-				definitions: RM.deleteAt(S.Eq)(arg.name)(context.definitions),
+				definitions: implied(context, context.definitions.get(arg.name)?.rhs, kappa) ? context.definitions : RM.deleteAt(S.Eq)(arg.name)(context.definitions),
 			};
 		})
 		.with({ ...Patterns.Formula.Atom, op: "=" }, ({ args: [a, b] }) => {
@@ -114,10 +116,16 @@ function definition(context: Context, left: IVL.Term, rhs: IVL.Term) {
 		return undefined;
 	}
 	const entry = lookup(context, left);
-	if (!entry || entry.binding.tag === "Local" || entry.parameters.length || context.definitions.has(left.name)) {
+	if (!entry || entry.binding.tag === "Local" || entry.parameters.some(kappa => !implied(context, rhs, kappa)) || context.definitions.has(left.name)) {
 		return undefined;
 	}
 	const refs = Simplify.inspect(rhs).refs;
 	const earlier = refs.every(ref => { if(ref.tag !== "Var") return ref.tag === "Hole"; const dependency = lookup(context, ref); return dependency && dependency.level < entry.level; });
 	return earlier ? { name: left.name, rhs } : undefined;
+}
+
+// Checking an argument x can produce a fresh v with κ(v) and v = x.
+// When Γ already contains κ(x), both occurrences name the same parameter.
+function implied(context: Context, rhs: IVL.Term | undefined, kappa: IVL.Kappa) {
+	return rhs?.tag === "Var" && lookup(context, rhs)?.parameters.includes(kappa);
 }

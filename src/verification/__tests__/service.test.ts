@@ -44,14 +44,27 @@ describe("Verification scope", () => {
 		expect(Validity.check(vc, assignment).tag).toBe("valid");
 	});
 
-	it("captures the outer limit in the precondition of the inner argument", () => {
-		const { vc, assignment } = verify(String.raw`${below} let f = \n x -> below n x;`);
+	it("uses the original parameter when a local has the same predicate", () => {
+		const { assignment, validity } = verify(String.raw`
+			foreign pos: (x: Num [| \v -> 0 < v |]) -> Num;
+			let f = \x -> { let z = x; return pos z; };
+		`);
+		const input = [...assignment.values()].find(p => p.param.sort.tag === "Real");
+		assert(input);
+		expect(input.body).toEqual(DSL.lt(Build.num(0, Build.Real), Build.var_(input.param.name, Build.Real)));
+		expect(validity.tag).toBe("valid");
+	});
+
+	it.each([[String.raw`\n x -> below n x`, "inner < outer"], [String.raw`\n x -> below x n`, "outer < inner"]] as const)("captures the outer argument in %s", (body, expected) => {
+		const { vc, assignment } = verify(String.raw`${below} let f = ${body};`);
 		const inputs = [...assignment.values()].filter(p => p.param.sort.tag === "Real");
 		const n = inputs.find(p => p.body.tag === "True");
 		const x = inputs.find(p => p.captures.size === 1);
 		assert(n && x);
 		expect([...x.captures.keys()]).toEqual([n.param.name]);
-		expect(x.body).toEqual(DSL.lt(Build.var_(x.param.name, Build.Real), Build.var_(n.param.name, Build.Real)));
+		const inner = Build.var_(x.param.name, Build.Real);
+		const outer = Build.var_(n.param.name, Build.Real);
+		expect(x.body).toEqual(expected === "inner < outer" ? DSL.lt(inner, outer) : DSL.lt(outer, inner));
 		expect(Validity.check(vc, assignment).tag).toBe("valid");
 	});
 

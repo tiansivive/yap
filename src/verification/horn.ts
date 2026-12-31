@@ -23,7 +23,7 @@ export function requireGoal(context: Context.Context, goal: IVL.Formula): Requir
 	if (guards.some(g => g.reduced.value.tag === "False")) {
 		return [];
 	}
-	const premises = guards.map(({ original, reduced }) => ({ owner: original.owner, ...fact(context, reduced) }));
+	const premises = guards.filter(g => g.reduced.value.tag !== "True" && !reflexive(context, g.reduced)).map(({ original, reduced }) => ({ owner: original.owner, ...fact(context, reduced) }));
 	return Context.conjuncts(goal).flatMap((part): Requirements => {
 		const result = Simplify.reduce(part, context.definitions);
 		const formula = result.value;
