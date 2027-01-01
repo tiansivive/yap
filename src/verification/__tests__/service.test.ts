@@ -24,20 +24,22 @@ describe("Verification scope", () => {
 		expect(validity.tag).toBe(expected);
 	});
 
-	it("infers the precondition of a local function on the argument passed to it", () => {
+	it.each([
+		String.raw`\x -> { let g = \y -> pos y; return g x; }`,
+		String.raw`\(n: Num [| \v -> 0 < v |]) x -> { let g = \y -> { pos n; return pos y; }; return g x; }`,
+	])("uses the inferred precondition of g while checking g x in %s", body => {
 		const { constraints, assignment, validity } = verify(String.raw`
 			foreign pos: (x: Num [| \v -> 0 < v |]) -> Num;
-			let f = \x -> { let g = \y -> pos y; return g x; };
+			let f = ${body};
 		`);
 		expect(validity.tag).toBe("valid");
-		const g = [...assignment].find(([, p]) => p.param.name.startsWith("y!"));
-		const f = [...assignment.values()].find(p => p.param.name.startsWith("x!"));
-		assert(g && f);
-		const [kappa, y] = g;
-		const actual = Build.var_(f.param.name, Build.Real);
-		expect(calls(constraints).map(c => c.hole)).toContainEqual(expect.objectContaining({ kappa, arg: actual }));
+		const y = [...assignment.values()].find(p => p.param.name.startsWith("y!"));
+		const x = [...assignment.values()].find(p => p.param.name.startsWith("x!"));
+		assert(y && x);
+		const required = DSL.lt(Build.num(0, Build.Real), Build.var_(x.param.name, Build.Real));
+		expect(bounds(constraints)).toContainEqual(required);
 		expect(y.body).toEqual(DSL.lt(Build.num(0, Build.Real), Build.var_(y.param.name, Build.Real)));
-		expect(f.body).toEqual(DSL.lt(Build.num(0, Build.Real), actual));
+		expect(x.body).toEqual(required);
 	});
 
 	it.each([

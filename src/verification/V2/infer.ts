@@ -19,12 +19,13 @@ export function* infer(program: Verification<VerificationArtefacts>): Verificati
 		return { ...result, assignment, validity, predicates: Metas.empty };
 	}
 
+	const checked = yield* Metas.registry.get();
 	const entries = yield* Eff.traverse([...assignment], function* ([id, predicate]) {
 		const entry = Metas.lookup(initial, id);
 		if (entry?.kind !== "Predicate" || entry.solution) {
 			return [];
 		}
-		const solution = yield* readback(entry, predicate);
+		const solution = Metas.solution(checked, id) ?? (yield* readback(entry, predicate));
 		return [{ ...entry, solution }];
 	});
 	const predicates = entries.flat().reduce<Metas.Registry>(Metas.register, Metas.empty);

@@ -13,6 +13,7 @@ import { reader, logger, state, State, obligations, supply, VC, type Verificatio
 import { noCapture } from "./utils/context";
 import { wrapPsiRequirement, extractModalities, selfify } from "./utils/refinements";
 import { check } from "./check";
+import { infer } from "./infer";
 import { argument, formula, live, bindings, scope } from "./logic/translate";
 
 export const synth = function* (term: EB.Term): Verification<SynthResult> {
@@ -262,7 +263,7 @@ export const synth = function* (term: EB.Term): Verification<SynthResult> {
 				const outer = yield* reader.ask();
 				const name = yield* supply.freshFrom(current.variable);
 				const binder = { type: "Let", variable: current.variable } as const;
-				const definition = yield* scope(name, binder, current.annotation, check(current.value, current.annotation));
+				const definition = yield* scope(name, binder, current.annotation, infer(check(current.value, current.annotation)));
 				const retained = definition.nf ?? current.annotation;
 				const entries = yield* bindings({ definition: name }, retained);
 				const body = yield* VC.bind(entries, scope(name, binder, retained, recurse(rest)));
