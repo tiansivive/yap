@@ -5,14 +5,11 @@ import * as M from "@yap/elaboration/shared/effects";
 
 import * as EB from "@yap/elaboration";
 import * as NF from "@yap/elaboration/normalization";
-import { getMonoid, partitionMap } from "fp-ts/Array";
-import * as E from "fp-ts/Either";
-import * as Horn from "../horn";
-import { Patterns } from "../solver/ivl/patterns";
-import type { Binding } from "../solver/ivl/scope";
+import { Build } from "../solver/ivl/build";
+import { type Context, type Hypothesis, constraints, empty, extend } from "../solver/ivl/context";
 import type { IVL } from "../solver/ivl/types";
-import type { Obligation } from "./types";
-import { match, P } from "ts-pattern";
+import type { Obligation, VerificationArtefacts } from "./types";
+import { P } from "ts-pattern";
 
 /*
  * The verification row. Metacontext state solutions, reader
@@ -172,47 +169,38 @@ export const names = Eff.reader<ReadonlyMap<number, string>, "VC.Names">("VC.Nam
 export const state = Eff.reader<NF.Value, "VC.State">("VC.State");
 export const definitions = Eff.reader<ReadonlyMap<number, NF.Value>, "VC.Definitions">("VC.Definitions");
 
-export const hypotheses = Eff.reader<Horn.Scope, "VC.Hypotheses">("VC.Hypotheses");
-export const constraints = Eff.writer(getMonoid<Horn.Constraint>());
-
-export type Hypothesis = { binding: Binding; premise?: IVL.Formula };
-
-const classify = (guard: Horn.Guard): E.Either<Horn.Guard, Horn.Assumption> =>
-	match(guard.formula)
-		.with(Horn.Assumed, ({ args: [{ kappa, arg }] }) => {
-			const { tag: _, ...param } = arg;
-			return E.right({ kappa, param });
-		})
-		.otherwise(() => E.left(guard));
+export const argumentsByPredicate = Eff.reader<ReadonlyMap<IVL.Kappa, IVL.Hole["env"]>, "VC.Arguments">("VC.Arguments");
+export const hypotheses = Eff.reader<Context, "VC.Hypotheses">("VC.Hypotheses");
 
 export const VC = {
-	extend:
-		(...entries: Hypothesis[]) =>
-		(scope: Horn.Scope): Horn.Scope => {
-			const premises = entries.flatMap(({ binding, premise }) => {
-				const declaredBy = binding.tag === "Local" ? binding.binder : undefined;
-				return premise ? conjuncts(premise).map(formula => ({ formula, declaredBy })) : [];
-			});
-			const { left: guards, right: assumptions } = partitionMap(classify)(premises.filter(p => p.formula.tag !== "True"));
-			return {
-				bindings: scope.bindings.concat(entries.map(entry => entry.binding)),
-				assumptions: scope.assumptions.concat(assumptions),
-				guards: scope.guards.concat(guards),
-			};
-		},
-	require: function* (goal: IVL.Formula): Verification<IVL.Formula> {
-		const scope = yield* hypotheses.ask();
+	trivial: { vc: Build.true_(), constraints: [] } satisfies VerificationArtefacts,
+
+	and(...parts: VerificationArtefacts[]): VerificationArtefacts {
+		return { vc: Build.and(...parts.map(p => p.vc)), constraints: parts.flatMap(p => p.constraints) };
+	},
+
+	*require(goal: IVL.Formula): Verification<VerificationArtefacts> {
+		const context = yield* hypotheses.ask();
+		return { vc: goal, constraints: constraints(context, goal) };
+	},
+
+	*bind<A extends VerificationArtefacts>([entry, ...rest]: readonly Hypothesis[], body: Verification<A>): Verification<A> {
+		if (!entry) {
+			return yield* body;
+		}
+		const parent = yield* hypotheses.ask();
 		const registry = yield* Metas.registry.get();
-		const assumptions = scope.assumptions.map(a => ({ ...a, createdAt: Metas.lookup(registry, a.kappa)?.meta.lvl ?? 0 }));
-		yield* constraints.tell(conjuncts(goal).map(part => ({ ...scope, assumptions, goal: part })));
-		return goal;
+		const context = extend(parent, entry, kappa => Metas.entry(registry, kappa).meta.lvl);
+		const result = yield* hypotheses.local(() => context, VC.bind(rest, body));
+
+		const {
+			binding: { binder },
+			premise,
+		} = entry;
+		const vc = Build.forall([binder], premise ? Build.implies(premise, result.vc) : result.vc);
+		return { ...result, vc };
 	},
 };
-
-const conjuncts = (formula: IVL.Formula, inherited?: string): IVL.Formula[] =>
-	match(formula)
-		.with(Patterns.Formula.And, ({ values, origin }) => values.flatMap(value => conjuncts(value, origin ?? inherited)))
-		.otherwise(f => [f.origin === undefined && inherited !== undefined ? { ...f, origin: inherited } : f]);
 
 const heads = { empty: "$empty", insert: "$insert" } as const;
 
@@ -239,8 +227,8 @@ export type Verification<A> = Eff.Eff<
 	| Eff.Actions<typeof M.supply>
 	| Eff.Actions<typeof state>
 	| Eff.Actions<typeof definitions>
+	| Eff.Actions<typeof argumentsByPredicate>
 	| Eff.Actions<typeof hypotheses>
-	| Eff.Actions<typeof constraints>
 	| Eff.Actions<typeof except>
 	| LoggerActions
 	| RecordAction
@@ -285,14 +273,14 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		const outer = yield* Eff.traverse([...ctx.env].reverse(), entry => supply.freshFrom(entry.name.variable));
 		return yield* names.local(() => new Map(outer.map((name, lvl) => [lvl, name])), program());
 	};
-	const [answer, , registrySnapshot, , , collected, emitted] = Eff.run(initialized, [
+	const [answer, , registrySnapshot, , , collected] = Eff.run(initialized, [
 		reader.handlers(context),
 		Metas.registry.handlers(registry),
 		except.handlers(),
 		logger.handlers(options.logging ?? false),
 		obligations.handlers(),
-		constraints.handlers(),
-		hypotheses.handlers({ bindings: [], assumptions: [], guards: [] }),
+		hypotheses.handlers(empty),
+		argumentsByPredicate.handlers(new Map()),
 		supply.handlers(),
 		names.handlers(new Map()),
 		state.handlers(options.state ?? NF.Constructors.Neutral("Sealed", NF.Constructors.External(State.heads.empty, context.ffi[State.heads.empty]))),
@@ -300,5 +288,5 @@ export const run = <A>(ctx: EB.Context, registry: Metas.Registry, program: () =>
 		M.supply.handlers({ meta: Object.values(registry).reduce((max, entry) => Math.max(max, entry.meta.val), 0) }),
 	]);
 
-	return { answer, obligations: collected, constraints: emitted.slice(), registry: registrySnapshot } as const;
+	return { answer, obligations: collected, registry: registrySnapshot } as const;
 };

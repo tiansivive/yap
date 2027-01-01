@@ -7,14 +7,16 @@ import * as Row from "@yap/shared/rows";
 import * as Q from "@yap/shared/modalities/multiplicity";
 
 import type { IVL } from "../solver/ivl/types";
+import type { Hypothesis } from "../solver/ivl/context";
+import type { VerificationArtefacts } from "./types";
 import { Build } from "../solver/ivl/build";
 import { Liquid } from "../modalities";
 import { wrapPsiRequirement, extractModalities, isFirstOrder } from "./utils/refinements";
 import { noCapture, withRowLabels } from "./utils/context";
-import { reader, fail, logger, obligations, supply, hypotheses, VC, type Verification } from "./effects";
-import { mkSort, formula, bindings, quantify, scope } from "./logic/translate";
+import { reader, fail, logger, obligations, supply, VC, type Verification } from "./effects";
+import { mkSort, formula, bindings, scope } from "./logic/translate";
 
-export const subtype = function* (left: NF.Value, right: NF.Value): Verification<IVL.Formula> {
+export const subtype = function* (left: NF.Value, right: NF.Value): Verification<VerificationArtefacts> {
 	const ctx = yield* reader.ask();
 	const registry = yield* Metas.registry.get();
 	const display = NF.probe(ctx, registry);
@@ -34,7 +36,7 @@ export const subtype = function* (left: NF.Value, right: NF.Value): Verification
 	return result;
 };
 
-const dispatch = function* (left: NF.Value, right: NF.Value): Verification<IVL.Formula> {
+const dispatch = function* (left: NF.Value, right: NF.Value): Verification<VerificationArtefacts> {
 	const ctx = yield* reader.ask();
 	const registry = yield* Metas.registry.get();
 	const [a, b] = [yield* NF.view(left), yield* NF.view(right)];
@@ -60,7 +62,7 @@ const dispatch = function* (left: NF.Value, right: NF.Value): Verification<IVL.F
 		})
 		.with([NF.View.Rigid, NF.View.Rigid], function* ([rigid1, rigid2]) {
 			if (rigid1.value.variable.lvl === rigid2.value.variable.lvl) {
-				return Build.true_();
+				return VC.trivial;
 			}
 			throw new Error("Rigid variables do not match in subtype");
 		})
@@ -95,7 +97,7 @@ const unsupported = function* (a: NF.Value, b: NF.Value): Verification<never> {
 	throw new Error(`Subtype not implemented for ${display(() => NF.display(a))} <: ${display(() => NF.display(b))}`);
 };
 
-const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formula> {
+const structural = function* (a: NF.Value, b: NF.Value): Verification<VerificationArtefacts> {
 	const ctx = yield* reader.ask();
 	const registry = yield* Metas.registry.get();
 	const display = NF.probe(ctx, registry);
@@ -108,7 +110,7 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 				display(() => NF.display(b)),
 				"— treating as trivially true (stub)",
 			);
-			return Build.true_();
+			return VC.trivial;
 		})
 		.with([P._, NF.Patterns.Any], function* ([a]) {
 			yield* logger.log(
@@ -116,14 +118,14 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 				display(() => NF.display(a)),
 				"<: Any — treating as trivially true (stub)",
 			);
-			return Build.true_();
+			return VC.trivial;
 		})
 		.with([NF.Patterns.Lit, NF.Patterns.Lit], function* ([{ value: v1 }, { value: v2 }]) {
-			return isEqual(v1, v2) ? Build.true_() : Build.false_();
+			return isEqual(v1, v2) ? VC.trivial : { ...VC.trivial, vc: Build.false_() };
 		})
 		.with([NF.Patterns.Rigid, NF.Patterns.Rigid], function* ([rigid1, rigid2]) {
 			if (rigid1.variable.lvl === rigid2.variable.lvl) {
-				return Build.true_();
+				return VC.trivial;
 			}
 			throw new Error("Rigid variables do not match in subtype");
 		})
@@ -137,20 +139,20 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 			const codomainB = b.func.arg;
 			const vcDom = yield* subtype(domainA, domainB);
 			const vcCod = yield* subtype(codomainA, codomainB);
-			return Build.and(vcDom, vcCod);
+			return VC.and(vcDom, vcCod);
 		})
 		.with([NF.Patterns.Schema, NF.Patterns.HashMap], function* ([schema, hashmap]) {
 			const codomain = hashmap.func.arg;
 			return yield* Row.fold(
 				schema.arg.row,
-				function* (val: NF.Value, _lbl: string, acc: Verification<IVL.Formula>): Verification<IVL.Formula> {
+				function* (val: NF.Value, _lbl: string, acc: Verification<VerificationArtefacts>): Verification<VerificationArtefacts> {
 					const vc = yield* subtype(val, codomain);
 					const unwrapped = yield* acc;
-					return Build.and(unwrapped, vc);
+					return VC.and(unwrapped, vc);
 				},
-				(_: unknown, acc: Verification<IVL.Formula>) => acc,
+				(_: unknown, acc: Verification<VerificationArtefacts>) => acc,
 				(function* () {
-					return Build.true_();
+					return VC.trivial;
 				})(),
 			);
 		})
@@ -159,7 +161,7 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 			const bodyA = yield* NF.apply(a.binder, a.closure, a.binder.annotation);
 			const bodyB = yield* NF.apply(b.binder, b.closure, b.binder.annotation);
 			const vcBody = yield* subtype(bodyA, bodyB);
-			return Build.and(vc, vcBody);
+			return VC.and(vc, vcBody);
 		})
 		.with([NF.Patterns.SigmaV2, NF.Patterns.SigmaV2], function* ([a, b]) {
 			const lvl = ctx.env.length;
@@ -196,12 +198,12 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 			const body1 = yield* NF.apply(mu1.binder, mu1.closure, NF.Constructors.Rigid(ctx.env.length));
 			const body2 = yield* NF.apply(mu2.binder, mu2.closure, NF.Constructors.Rigid(ctx.env.length));
 			const body = yield* scope(yield* supply.freshFrom(mu2.binder.variable), mu2.binder, mu2.binder.annotation, subtype(body1, body2));
-			return Build.and(arg, body);
+			return VC.and(arg, body);
 		})
 		.with([NF.Patterns.Recursive, NF.Patterns.Recursive], function* ([left, right]) {
 			const vc1 = yield* subtype(left.func, right.func);
 			const vc2 = yield* subtype(left.arg, right.arg);
-			return Build.and(vc1, vc2);
+			return VC.and(vc1, vc2);
 		})
 		.with([NF.Patterns.Psi, NF.Patterns.Psi], [NF.Patterns.Pi, NF.Patterns.Pi], [NF.Patterns.Lambda, NF.Patterns.Lambda], function* ([at, bt]) {
 			const annotationA = wrapPsiRequirement(at.binder);
@@ -215,11 +217,11 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 
 			if (!(yield* isFirstOrder(annotationB))) {
 				const vcBody = yield* body;
-				yield* obligations.record("subtype.pi.nonrefinable", vcBody, {
+				yield* obligations.record("subtype.pi.nonrefinable", vcBody.vc, {
 					type: `${display(() => NF.display(at))} <: ${display(() => NF.display(bt))}`,
 					description: `Function result must be subtype (non-refinable parameter ${bt.binder.variable})`,
 				});
-				return Build.and(vcArg, vcBody);
+				return VC.and(vcArg, vcBody);
 			}
 
 			const sort = yield* mkSort(annotationB);
@@ -228,27 +230,23 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 			const applied = yield* NF.reduce(modalities.liquid, NF.Constructors.Rigid(lvl), "Explicit");
 			const phiX = yield* scope(name, bt.binder, annotationB, formula(applied));
 
-			const binder = { name, sort };
-			const vcBody = yield* hypotheses.local(VC.extend({ binding: { tag: "Witness", binder }, premise: phiX }), body);
-			const guarded = yield* obligations.record("subtype.pi.body", Build.forall([binder], Build.implies(phiX, vcBody)), {
+			const entry: Hypothesis = { binding: { tag: "Witness", binder: { name, sort } }, premise: phiX };
+			const guarded = yield* VC.bind([entry], body);
+			yield* obligations.record("subtype.pi.body", guarded.vc, {
 				type: `${display(() => NF.display(at))} <: ${display(() => NF.display(bt))}`,
 				description: `Function result must be subtype under parameter ${bt.binder.variable} assumption`,
 			});
-			yield* obligations.record("subtype.pi.param", vcArg, {
+			yield* obligations.record("subtype.pi.param", vcArg.vc, {
 				type: `${display(() => NF.display(annotationB))} <: ${display(() => NF.display(annotationA))}`,
 				description: "Function parameter types (contravariant)",
 			});
-			return Build.and(vcArg, guarded);
+			return VC.and(vcArg, guarded);
 		})
 
 		.with([{ type: "Existential" }, P._], function* ([sig, ty]) {
 			const name = yield* supply.freshFrom(sig.variable);
 			const entries = yield* bindings({ witness: name }, sig.annotation);
-			const vc = yield* hypotheses.local(
-				VC.extend(...entries),
-				scope(name, { type: "Pi", variable: sig.variable }, sig.annotation, subtype(sig.body.value, ty)),
-			);
-			return yield* quantify(entries, vc);
+			return yield* VC.bind(entries, scope(name, { type: "Pi", variable: sig.variable }, sig.annotation, subtype(sig.body.value, ty)));
 		})
 		.with([P._, { type: "Existential" }], function* ([ty, sig]) {
 			return yield* scope(yield* supply.freshFrom(sig.variable), { type: "Pi", variable: sig.variable }, sig.annotation, subtype(ty, sig.body.value));
@@ -275,10 +273,9 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 					return [yield* formula(appliedAt), yield* formula(appliedBt)];
 				})(),
 			);
-			const binder = { name, sort };
-			const required = yield* hypotheses.local(VC.extend({ binding: { tag: "Witness", binder }, premise: phiAt }), VC.require(phiBt));
-			const forall = Build.forall([binder], Build.implies(phiAt, required));
-			return Build.and(baseVc, forall);
+			const entry: Hypothesis = { binding: { tag: "Witness", binder: { name, sort } }, premise: phiAt };
+			const required = yield* VC.bind([entry], VC.require(phiBt));
+			return VC.and(baseVc, required);
 		})
 		.with([{ type: "Modal" }, P._], function* ([at, bt]) {
 			return yield* subtype(at, NF.Constructors.Modal(bt, { quantity: Q.Zero, liquid: Liquid.Predicate.NeutralNF(bt, noCapture(ctx)) }));
@@ -299,7 +296,7 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 			if ([left.func, right.func, left.arg, right.arg].some(NF.isFlex)) {
 				const vc1 = yield* subtype(left.func, right.func);
 				const vc2 = yield* subtype(left.arg, right.arg);
-				return Build.and(vc1, vc2);
+				return VC.and(vc1, vc2);
 			}
 
 			const unfoldedL = yield* NF.unfoldMu(left);
@@ -308,7 +305,7 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 			if (unfoldedL === undefined && unfoldedR === undefined) {
 				const vc1 = yield* subtype(left.func, right.func);
 				const vc2 = yield* subtype(left.arg, right.arg);
-				return Build.and(vc1, vc2);
+				return VC.and(vc1, vc2);
 			}
 
 			return yield* subtype(unfoldedL ?? left, unfoldedR ?? right);
@@ -361,15 +358,15 @@ const structural = function* (a: NF.Value, b: NF.Value): Verification<IVL.Formul
 		.otherwise(([a, b]) => unsupported(a, b));
 };
 
-const contains = function* (a: NF.Row, b: NF.Row): Verification<IVL.Formula> {
-	const onVal = function* (v: NF.Value, lbl: string, conj: Verification<IVL.Formula>): Verification<IVL.Formula> {
+const contains = function* (a: NF.Row, b: NF.Row): Verification<VerificationArtefacts> {
+	const onVal = function* (v: NF.Value, lbl: string, conj: Verification<VerificationArtefacts>): Verification<VerificationArtefacts> {
 		const field = Row.lookup(a, lbl);
 		if (!field) {
 			return yield* fail({ type: "MissingLabel", label: lbl, row: a });
 		}
 		const accumulated = yield* conj;
 		const vc = yield* subtype(v, field);
-		return Build.and(accumulated, vc);
+		return VC.and(accumulated, vc);
 	};
 	return yield* withRowLabels(
 		a,
@@ -380,7 +377,7 @@ const contains = function* (a: NF.Row, b: NF.Row): Verification<IVL.Formula> {
 				onVal,
 				(_rv, acc) => acc,
 				(function* () {
-					return Build.true_();
+					return VC.trivial;
 				})(),
 			),
 		),

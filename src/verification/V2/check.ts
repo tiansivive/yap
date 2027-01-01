@@ -9,15 +9,14 @@ import * as Row from "@yap/shared/rows";
 import * as Q from "@yap/shared/modalities/multiplicity";
 import * as E from "fp-ts/Either";
 
-import type { IVL } from "../solver/ivl/types";
-import { Build } from "../solver/ivl/build";
+import type { Hypothesis } from "../solver/ivl/context";
 import type { VerificationArtefacts } from "./types";
-import { reader, fail, logger, obligations, supply, hypotheses, VC, type Verification } from "./effects";
+import { reader, fail, logger, obligations, supply, VC, type Verification } from "./effects";
 import { collectSigmaBindings, noCapture } from "./utils/context";
 import { wrapPsiRequirement, extractModalities, meet, propagate } from "./utils/refinements";
 import { synth } from "./synth";
 import { subtype } from "./subtype";
-import { mkSort, formula, bindings, quantify, scope } from "./logic/translate";
+import { mkSort, formula, bindings, scope } from "./logic/translate";
 
 export const check = function* (tm: EB.Term, ty: NF.Value): Verification<VerificationArtefacts> {
 	yield* logger.enter();
@@ -72,23 +71,23 @@ export const check = function* (tm: EB.Term, ty: NF.Value): Verification<Verific
 							const sort = yield* mkSort(annotation);
 							const applied = yield* NF.reduce(modalities.liquid, NF.Constructors.Rigid(ctx.env.length), "Explicit");
 							const phi = yield* formula(applied);
-							const binder = { name, sort };
-							const artefacts = yield* hypotheses.local(VC.extend({ binding: { tag: "Local", binder, level: ctx.env.length }, premise: phi }), body);
-							const imp = yield* obligations.record("check.abs.quantification", Build.forall([binder], Build.implies(phi, artefacts.vc)), {
+							const entry: Hypothesis = { binding: { tag: "Local", binder: { name, sort }, level: ctx.env.length }, premise: phi };
+							const quantified = yield* VC.bind([entry], body);
+							yield* obligations.record("check.abs.quantification", quantified.vc, {
 								type: p(() => NF.display(type)),
 								description: `Function term must satisfy body's postcondition under the precondition on ${term.binding.variable}`,
 							});
 
-							return { vc: imp } satisfies VerificationArtefacts;
+							return { vc: quantified.vc, constraints: quantified.constraints };
 						})(),
 					);
 				})
 				.with([EB.CtorPatterns.Array, NF.Patterns.Indexed], function* ([_term, type]) {
-					const vc = yield* obligations.record("check.array", Build.true_(), {
+					yield* obligations.record("check.array", VC.trivial.vc, {
 						type: p(() => NF.display(type)),
 						description: `Array term checked against indexed type`,
 					});
-					return { vc } satisfies VerificationArtefacts;
+					return VC.trivial;
 				})
 				.with([EB.CtorPatterns.Nu, NF.Patterns.Schema], function* ([term, type]) {
 					// TODO: lazy records, once some syntax can build one
@@ -140,7 +139,7 @@ export const check = function* (tm: EB.Term, ty: NF.Value): Verification<Verific
 					const traverse = function* (r1: EB.Row, r2: NF.Row): Verification<VerificationArtefacts> {
 						return yield* match<readonly [EB.Row, NF.Row], Verification<VerificationArtefacts>>([r1, r2])
 							.with([Row.Patterns.Empty, Row.Patterns.Empty], [Row.Patterns.Empty, Row.Patterns.Tail], function* () {
-								return { vc: Build.true_() } satisfies VerificationArtefacts;
+								return VC.trivial;
 							})
 							.with(
 								[Row.Patterns.NonEmpty, Row.Patterns.NonEmpty],
@@ -155,7 +154,7 @@ export const check = function* (tm: EB.Term, ty: NF.Value): Verification<Verific
 									}
 									const artefacts = yield* check(value, rewritten.right.value);
 									const rest = yield* traverse(Row.Constructors.Row(remaining, r1.tail), rewritten.right.rest);
-									return { vc: Build.and(artefacts.vc, rest.vc) } satisfies VerificationArtefacts;
+									return VC.and(artefacts, rest);
 								},
 							)
 							.otherwise(function* () {
@@ -205,9 +204,9 @@ export const check = function* (tm: EB.Term, ty: NF.Value): Verification<Verific
 	return result;
 
 	function* fallback(term: EB.Term, type: NF.Value): Verification<VerificationArtefacts> {
-		const [synthed, artefacts] = yield* synth(term);
-		const checked = yield* subtype(synthed, type);
-		return { vc: Build.and(artefacts.vc, checked), nf: synthed } satisfies VerificationArtefacts;
+		const inferred = yield* synth(term);
+		const checked = yield* subtype(inferred.ty, type);
+		return { ...VC.and(inferred, checked), nf: inferred.ty };
 	}
 
 	function* matches(term: EB.Term & { type: "Match" }, type: NF.Value): Verification<VerificationArtefacts> {
@@ -217,7 +216,7 @@ export const check = function* (tm: EB.Term, ty: NF.Value): Verification<Verific
 		yield* logger.log("Match: Scrutinee");
 		yield* logger.log("-------------------------------------------");
 
-		const [scrutineeTy, scrutineeArtefacts] = yield* synth(scrutinee);
+		const subject = yield* synth(scrutinee);
 
 		yield* logger.log("-------------------------------------------");
 		yield* logger.log("Match: Alternatives");
@@ -236,51 +235,38 @@ export const check = function* (tm: EB.Term, ty: NF.Value): Verification<Verific
 				altP(() => EB.Display.Term(branch)),
 			);
 
-			const [patternTy, patternArtefacts] = yield* synthPattern(pattern, scrutineeTy);
-			const met = yield* meet(scrutineeTy, patternTy);
+			const patternTy = yield* synthPattern(pattern, subject.ty);
+			const met = yield* meet(subject.ty, patternTy);
 
 			yield* logger.log(
 				"Met type:",
 				altP(() => NF.display(met)),
 			);
 
-			const telescope = function* (remaining: typeof binders): Verification<IVL.Formula> {
+			const telescope = function* (remaining: typeof binders): Verification<VerificationArtefacts> {
 				return yield* match(remaining)
 					.with([], function* () {
-						return (yield* check(branch, type)).vc;
+						return yield* check(branch, type);
 					})
 					.otherwise(function* ([[variable, binderTy], ...rest]) {
 						const name = yield* supply.freshFrom(variable);
 						const entries = yield* bindings({ local: name }, binderTy);
-						const vc = yield* hypotheses.local(VC.extend(...entries), scope(name, { type: "Lambda", variable }, binderTy, telescope(rest)));
-						return yield* quantify(entries, vc);
+						return yield* VC.bind(entries, scope(name, { type: "Lambda", variable }, binderTy, telescope(rest)));
 					});
 			};
 
 			const matched = yield* bindings({ witness: yield* supply.freshNum() }, met);
-			const branchVC = yield* hypotheses.local(VC.extend(...matched), telescope(binders));
-			const vc = yield* quantify(matched, branchVC);
-			const combinedVc = Build.and(scrutineeArtefacts.vc, patternArtefacts.vc, vc);
-
-			return { vc: combinedVc } satisfies VerificationArtefacts;
+			return yield* VC.bind(matched, telescope(binders));
 		};
 
 		const alts = yield* Eff.traverse(alternatives, checkAlt);
-		const vc = Build.andWithOrigin(alts.map(a => a.vc));
-
-		return { vc } satisfies VerificationArtefacts;
+		return VC.and(subject, ...alts);
 	}
 };
 
-const synthPattern = function* (pattern: EB.Pattern, scrutineeTy: NF.Value): Verification<[NF.Value, VerificationArtefacts]> {
+const synthPattern = function* (pattern: EB.Pattern, scrutineeTy: NF.Value): Verification<NF.Value> {
 	const ctx = yield* reader.ask();
 	return yield* match(pattern)
-		.with({ type: "Binder" }, function* () {
-			return [scrutineeTy, { vc: Build.true_() }] as [NF.Value, VerificationArtefacts];
-		})
-		.with({ type: "Wildcard" }, function* () {
-			return [scrutineeTy, { vc: Build.true_() }] as [NF.Value, VerificationArtefacts];
-		})
 		.with({ type: "Lit" }, function* (pat) {
 			const ann = match(pat.value)
 				.with({ type: "Atom" }, l => EB.Constructors.Lit(l))
@@ -298,9 +284,7 @@ const synthPattern = function* (pattern: EB.Pattern, scrutineeTy: NF.Value): Ver
 				quantity: Q.Many,
 				liquid: NF.Constructors.Lambda(freshName, "Explicit", closure, nf),
 			};
-			return [NF.Constructors.Modal(nf, modalities), { vc: Build.true_() }] as [NF.Value, VerificationArtefacts];
+			return NF.Constructors.Modal(nf, modalities);
 		})
-		.otherwise(function* () {
-			return [scrutineeTy, { vc: Build.true_() }] as [NF.Value, VerificationArtefacts];
-		});
+		.otherwise(() => Eff.of(scrutineeTy));
 };

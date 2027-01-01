@@ -1,11 +1,12 @@
 import assert from "node:assert";
-import { isMatching } from "ts-pattern";
 import { describe, expect, it } from "vitest";
 
 import * as Eff from "@yap/utils/effects";
 import { elaborateModule } from "../../elaboration/__tests__/module";
 import { VerificationServiceV2 } from "../V2/service";
+import { Build, DSL } from "../solver/ivl";
 import { Validity } from "../validity";
+import { calls } from "./constraints";
 
 describe("Branch contracts", () => {
 	it.each([
@@ -23,35 +24,26 @@ describe("Branch contracts", () => {
 		expect(verify(String.raw`let served: ${parameter} -> Num = \b -> match b | true -> 0 | false -> ask !;`)).toBe(expected);
 	});
 
-	it("emits each callback argument constraint under its own match guard", () => {
+	it("keeps each callback argument under its own match guard", () => {
 		const [guarded] = elaborateModule(
 			String.raw`let guarded: (get: String -> Num) -> Bool -> Num = \get b -> match b | true -> get "yes" | false -> get "no";`,
 		).declarations;
 		assert(guarded.elaborated, guarded.error);
 		const { tm, ty, ctx, registry } = guarded.elaborated;
-		const { answer, constraints } = VerificationServiceV2().letdec("guarded", tm, ty, ctx, registry);
+		const { answer } = VerificationServiceV2().letdec("guarded", tm, ty, ctx, registry);
 		assert(!Eff.failed(answer));
 
-		const input = { tag: "Hole", arg: { tag: "Var", sort: { tag: "String" } } } as const;
-		const uses = constraints.flatMap(({ guards, goal }) => {
-			if (!isMatching({ tag: "Atom", op: "=", args: [input, { tag: "Bool", value: true }] }, goal)) {
-				return [];
-			}
-			const [hole] = goal.args;
-			return [{ hole, guards: guards.map(g => g.formula) }];
-		});
-		expect(uses).toHaveLength(2);
-		expect(uses[0].hole.kappa).toBe(uses[1].hole.kappa);
-		expect(uses.map(({ guards }) => guards)).toMatchObject(
-			[
-				[true, "yes"],
-				[false, "no"],
-			].map(([value, key], i) => [
-				{ tag: "Atom" },
-				{ tag: "Atom", args: [{ tag: "Var" }, { tag: "Bool", value }] },
-				{ tag: "Atom", args: [uses[i].hole.arg, { tag: "Str", value: key }] },
-			]),
-		);
+		const branches = calls(answer.constraints).filter(c => c.hole.arg.tag === "Str");
+		expect(branches).toHaveLength(2);
+		expect(branches[0].hole.kappa).toBe(branches[1].hole.kappa);
+		const [branch] = branches[0].context.guards;
+		assert(branch.formula.tag === "Atom");
+		const [b] = branch.formula.args;
+		expect(b).toMatchObject({ tag: "Var", sort: Build.Bool });
+		expect(branches).toMatchObject([
+			{ hole: { arg: Build.str("yes") }, context: { guards: [{ formula: DSL.eq(b, Build.bool(true)) }] } },
+			{ hole: { arg: Build.str("no") }, context: { guards: [{ formula: DSL.eq(b, Build.bool(false)) }] } },
+		]);
 	});
 });
 

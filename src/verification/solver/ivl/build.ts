@@ -5,6 +5,7 @@
 // https://github.com/tiansivive/z-yap/blob/main/zettels/vc-ir.md
 // https://github.com/tiansivive/z-yap/blob/main/zettels/build-simplify-toggle.md
 
+import * as RM from "fp-ts/ReadonlyMap";
 import { match, P } from "ts-pattern";
 import { Rational } from "../rational";
 import type { IVL } from "./types";
@@ -38,7 +39,7 @@ export namespace Build {
 	export const rowVar = (name: string): IVL.RowTerm => ({ tag: "Var", name });
 
 	// --- Terms ---
-	export const hole = (kappa: IVL.Kappa, arg: IVL.Term): IVL.Hole => ({ tag: "Hole", kappa, arg });
+	export const hole = (kappa: IVL.Kappa, arg: IVL.Term, env: IVL.Hole["env"] = RM.empty): IVL.Hole => ({ tag: "Hole", kappa, arg, env });
 	export const var_ = (name: string, sort: IVL.Sort): IVL.Term => ({ tag: "Var", name, sort });
 	export const const_ = (name: string, sort: IVL.Sort): IVL.Term => ({ tag: "Const", name, sort });
 	export const num = (value: string | number, sort: IVL.NumSort): IVL.Term => ({ tag: "Num", value: value.toString(), sort });

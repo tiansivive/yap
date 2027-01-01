@@ -2,7 +2,7 @@
 // IVL = Intermediate Verification Language.
 // https://github.com/tiansivive/z-yap/blob/main/zettels/cdcl-t-solver.md
 
-import type * as Horn from "../../../horn";
+import * as Horn from "../../../horn";
 import { match, P } from "ts-pattern";
 import { Build } from "../../ivl/build";
 import { Patterns } from "../../ivl/patterns";
@@ -37,8 +37,7 @@ export const prepare = (formula: IVL.Formula, assignment?: Horn.Assignment): IVL
 					if (!definition) {
 						return reject(hole);
 					}
-					const env = new Map([[definition.param.name, hole.arg]]);
-					return Lift.term(Build.prop(Simplify.Run.formula(definition.body, env)), body, origin);
+					return Lift.term(Build.prop(Horn.apply(definition, hole)), body, origin);
 				})
 				.with(Patterns.Term.Modal, ({ value }) => Lift.term(value, body, origin))
 				.with(Patterns.Term.Prop, ({ value }) => {

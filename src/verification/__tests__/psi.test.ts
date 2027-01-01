@@ -84,7 +84,7 @@ describe("Psi verification", () => {
 		const core = C.App("Psi", C.Var(C.Vars.Foreign("f")), C.Var(meta));
 		const { answer, registry } = VerificationServiceV2().synth(core, ctx, registered());
 		assert(!Eff.failed(answer));
-		expect(Validity.check(answer[1].vc).tag).toBe(expected);
+		expect(Validity.check(answer.vc).tag).toBe(expected);
 		expect(registry[meta.val].solution).toMatchObject({ type: "Neutral", kind: "Sealed", value: { type: "External", name: "$empty", args: [] } });
 		expect(registered()[meta.val].solution).toBeUndefined();
 	});
@@ -103,7 +103,7 @@ describe("Psi verification", () => {
 		const core = C.App("Psi", C.Var(C.Vars.Foreign("f")), C.Var(argument));
 		const { answer, registry } = VerificationServiceV2({ state: current }).synth(core, ctx, registered("State", argument));
 		assert(!Eff.failed(answer));
-		expect(Validity.check(answer[1].vc).tag).toBe(expected);
+		expect(Validity.check(answer.vc).tag).toBe(expected);
 		expect(registry[meta.val].solution).toBe(current);
 		const readback = runNF(
 			ctx,
@@ -232,8 +232,8 @@ describe("Psi verification", () => {
 		const forward = service.subtype(stateRequired, valueRequired, mkCtx(), Metas.empty);
 		const reverse = service.subtype(valueRequired, stateRequired, mkCtx(), Metas.empty);
 		assert(!Eff.failed(forward.answer) && !Eff.failed(reverse.answer));
-		expect(Validity.check(forward.answer).tag).toBe("invalid");
-		expect(Validity.check(reverse.answer).tag).toBe("valid");
+		expect(Validity.check(forward.answer.vc).tag).toBe("invalid");
+		expect(Validity.check(reverse.answer.vc).tag).toBe("valid");
 	});
 
 	it("verifies a positive identity with a retained parameter predicate", () => {

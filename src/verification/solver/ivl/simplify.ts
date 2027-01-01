@@ -1,114 +1,114 @@
 // Simplify open IVL terms and formulas under scoped definitions.
-// IVL = Intermediate Verification Language.
 // https://github.com/tiansivive/z-yap/blob/main/zettels/refinement-inference.md
 
 import * as Eff from "@yap/utils/effects";
-import * as O from "fp-ts/Option";
-import * as RA from "fp-ts/ReadonlyArray";
 import * as RM from "fp-ts/ReadonlyMap";
-import * as S from "fp-ts/string";
-import { isEqual } from "lodash";
-import { match, P } from "ts-pattern";
+import { match } from "ts-pattern";
 import * as Arithmetic from "./arithmetic";
 import { Build } from "./build";
 import { Patterns } from "./patterns";
-import { type Binding, distinct, open, sameBinder } from "./scope";
 import type { IVL } from "./types";
 
-type Bindings = ReadonlyMap<string, IVL.Term>;
-export const env = Eff.reader<Bindings, "IVL.Env">("IVL.Env");
-type Simplification<A> = Eff.Eff<Eff.Actions<typeof env>, A>;
+export type Result<A> = { value: A; refs: readonly Reference[] };
+type Reference = Extract<IVL.Term, { tag: "Var" | "Hole" | "Row" }> | Extract<IVL.Formula, { tag: "Forall" | "Exists" }>;
+export type Definition = { rhs: IVL.Term };
+type Bindings = ReadonlyMap<string, Definition | Result<IVL.Term>>;
+const env = Eff.reader<Bindings, "IVL.Env">("IVL.Env");
+type Simplification<A> = Eff.Eff<Eff.Actions<typeof env>, Result<A>>;
 
-type Scope = { bindings: readonly Binding[]; assumptions: readonly { param: IVL.Binder }[] };
+function* formula(input: IVL.Formula): Simplification<IVL.Formula> {
+	return yield* match(input)
+		.with(Patterns.Formula.Atom, function* ({ op, args, origin }) {
+			const left = yield* term(args[0]);
+			const right = yield* term(args[1]);
+			return reduced(Build.atom(op, left.value, right.value, origin), [left, right]);
+		})
+		.with(Patterns.Formula.And, Patterns.Formula.Or, function* ({ tag, values, origin }) {
+			const parts = yield* Eff.traverse(values, formula);
+			const build = tag === "And" ? Build.andWithOrigin : Build.orWithOrigin;
+			return reduced(
+				build(
+					parts.map(p => p.value),
+					origin,
+				),
+				parts,
+			);
+		})
+		.with(Patterns.Formula.Not, function* ({ value, origin }) {
+			const inner = yield* formula(value);
+			return reduced(Build.not(inner.value, origin), [inner]);
+		})
+		.with(Patterns.Formula.Implies, function* ({ left, right, origin }) {
+			const premise = yield* formula(left);
+			const conclusion = yield* formula(right);
+			return reduced(Build.implies(premise.value, conclusion.value, origin), [premise, conclusion]);
+		})
+		.with(Patterns.Formula.Forall, Patterns.Formula.Exists, value => Eff.of({ value, refs: [value] }))
+		.with(Patterns.Formula.True, Patterns.Formula.False, value => Eff.of({ value, refs: [] }))
+		.exhaustive();
+}
 
-export function* implication({ bindings, assumptions, guards, goal }: Scope & IVL.Implication) {
-	// An opaque row or quantifier could hide a use of a witness after its equality disappears.
-	const scope = open(bindings);
-	if (!distinct(bindings) || !scope.formula(goal) || !guards.every(g => scope.formula(g.formula))) {
-		return { guards, goal };
-	}
-	return yield* visit(0, guards);
+// A Boolean reduction can erase an entire operand, including every variable and hole in it.
+function reduced(value: IVL.Formula, parts: readonly Result<unknown>[]): Result<IVL.Formula> {
+	return { value, refs: value.tag === "True" || value.tag === "False" ? [] : parts.flatMap(part => part.refs) };
+}
 
-	function* visit(index: number, premises: readonly IVL.Guard[]): Simplification<IVL.Implication> {
-		const binding = bindings[index];
-		if (!binding || !premises.length) {
-			return { guards: yield* Eff.traverse(premises, guard), goal: yield* formula(goal) };
-		}
-		if (binding.tag === "Local" || assumptions.some(({ param }) => sameBinder(param, binding.binder))) {
-			return yield* visit(index + 1, premises);
-		}
-		const point = O.toUndefined(definition(binding.binder, bindings.slice(0, index), premises));
-		if (!point) {
-			return yield* visit(index + 1, premises);
-		}
-
-		const value = yield* term(point.rhs);
-		const remaining = premises.toSpliced(premises.indexOf(point.guard), 1);
-		return yield* env.local(RM.upsertAt(S.Eq)(binding.binder.name, value), visit(index + 1, remaining));
-	}
-
-	function* guard(input: IVL.Guard) {
-		return { ...input, formula: yield* formula(input.formula) };
-	}
+function* term(input: IVL.Term): Simplification<IVL.Term> {
+	return yield* match(input)
+		.with(Patterns.Term.Var, function* (variable): Simplification<IVL.Term> {
+			const binding = yield* env.asks(bindings => bindings.get(variable.name));
+			if (!binding) {
+				return { value: variable, refs: [variable] };
+			}
+			return "rhs" in binding ? yield* term(binding.rhs) : binding;
+		})
+		.with(Patterns.Term.Hole, function* (hole) {
+			const arg = yield* term(hole.arg);
+			const captured = yield* Eff.traverse([...hole.env], function* ([level, actual]) {
+				return [level, (yield* term(actual)).value] as const;
+			});
+			const value = Build.hole(hole.kappa, arg.value, new Map(captured));
+			return { value, refs: arg.refs.concat(value) };
+		})
+		.with(Patterns.Term.App, function* (app) {
+			const head = yield* term(app.head);
+			const args = yield* Eff.traverse(app.args, term);
+			return { value: { ...app, head: head.value, args: args.map(arg => arg.value) }, refs: head.refs.concat(args.flatMap(arg => arg.refs)) };
+		})
+		.with(Patterns.Term.Arith, function* ({ op, args, sort }) {
+			const left = yield* term(args[0]);
+			const right = yield* term(args[1]);
+			return { value: Arithmetic.reduce(op, left.value, right.value, sort), refs: left.refs.concat(right.refs) };
+		})
+		.with(Patterns.Term.Modal, function* ({ value }) {
+			const inner = yield* term(value);
+			return { value: Build.modal(inner.value), refs: inner.refs };
+		})
+		.with(Patterns.Term.Prop, function* ({ value }) {
+			const inner = yield* formula(value);
+			return { value: Build.prop(inner.value), refs: inner.refs };
+		})
+		.with(Patterns.Term.Row, value => Eff.of({ value, refs: [value] }))
+		.with(Patterns.Term.Num, Patterns.Term.Str, Patterns.Term.Bool, Patterns.Term.Const, value => Eff.of({ value, refs: [] }))
+		.exhaustive();
 }
 
 export const Run = {
-	formula: (input: IVL.Formula, bindings: Bindings = RM.empty) => Eff.run(() => formula(input), [env.handlers(bindings)])[0],
-	terms: (inputs: readonly IVL.Term[]) => Eff.run(() => Eff.traverse(inputs, term), [env.handlers(RM.empty)])[0],
+	formula(input: IVL.Formula, bindings: ReadonlyMap<string, IVL.Term> = RM.empty) {
+		// In κ(x + 1), the x in the argument belongs to the caller. Evaluate all arguments before binding the formal parameters.
+		const values = RM.map(inspect)(bindings);
+		return Eff.run(() => formula(input), [env.handlers(values)])[0].value;
+	},
+	terms(inputs: readonly IVL.Term[]) {
+		const [results] = Eff.run(() => Eff.traverse(inputs, term), [env.handlers(RM.empty)]);
+		return results.map(result => result.value);
+	},
 };
 
-function definition(binder: IVL.Binder, earlier: readonly Binding[], guards: readonly IVL.Guard[]) {
-	const equality = { ...Patterns.Formula.Atom, op: "=" } as const;
-	const witness = { ...Patterns.Term.Var, name: binder.name };
-	const outer = open(earlier);
-	return RA.findFirstMap((guard: IVL.Guard) => {
-		const rhs = match(guard.formula)
-			.with({ ...equality, args: [witness, P._] }, ({ args }) => args[1])
-			.with({ ...equality, args: [P._, witness] }, ({ args }) => args[0])
-			.otherwise(() => undefined);
-		return rhs && isEqual(binder.sort, Build.sortOf(rhs)) && outer.term(rhs) ? O.some({ guard, rhs }) : O.none;
-	})(guards);
+export function inspect(input: IVL.Term) {
+	return Eff.run(() => term(input), [env.handlers(RM.empty)])[0];
 }
 
-export function* formula(input: IVL.Formula): Simplification<IVL.Formula> {
-	return yield* match(input)
-		.with(Patterns.Formula.Atom, function* ({ op, args, origin }) {
-			return Build.atom(op, yield* term(args[0]), yield* term(args[1]), origin);
-		})
-		.with(Patterns.Formula.And, function* ({ values, origin }) {
-			return Build.andWithOrigin(yield* Eff.traverse(values, formula), origin);
-		})
-		.with(Patterns.Formula.Or, function* ({ values, origin }) {
-			return Build.orWithOrigin(yield* Eff.traverse(values, formula), origin);
-		})
-		.with(Patterns.Formula.Not, function* ({ value, origin }) {
-			return Build.not(yield* formula(value), origin);
-		})
-		.with(Patterns.Formula.Implies, function* ({ left, right, origin }) {
-			return Build.implies(yield* formula(left), yield* formula(right), origin);
-		})
-		.with(Patterns.Formula.Forall, Patterns.Formula.Exists, Patterns.Formula.True, Patterns.Formula.False, f => Eff.of(f))
-		.exhaustive();
-}
-
-export function* term(input: IVL.Term): Simplification<IVL.Term> {
-	return yield* match(input)
-		.with(Patterns.Term.Var, v => env.asks(bindings => bindings.get(v.name) ?? v))
-		.with(Patterns.Term.Hole, function* (hole) {
-			return Build.hole(hole.kappa, yield* term(hole.arg));
-		})
-		.with(Patterns.Term.App, function* (app) {
-			return { ...app, head: yield* term(app.head), args: yield* Eff.traverse(app.args, term) };
-		})
-		.with(Patterns.Term.Arith, function* ({ op, args, sort }) {
-			return Arithmetic.reduce(op, yield* term(args[0]), yield* term(args[1]), sort);
-		})
-		.with(Patterns.Term.Modal, function* ({ value }) {
-			return Build.modal(yield* term(value));
-		})
-		.with(Patterns.Term.Prop, function* ({ value }) {
-			return Build.prop(yield* formula(value));
-		})
-		.with(Patterns.Term.Num, Patterns.Term.Str, Patterns.Term.Bool, Patterns.Term.Const, Patterns.Term.Row, t => Eff.of(t))
-		.exhaustive();
+export function reduce(input: IVL.Formula, definitions: ReadonlyMap<string, Definition>) {
+	return Eff.run(() => formula(input), [env.handlers(definitions)])[0];
 }
