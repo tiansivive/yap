@@ -14,8 +14,9 @@ import * as Simplify from "./solver/ivl/simplify";
 export type Predicate = { param: IVL.Binder; body: IVL.Formula; captures: ReadonlyMap<string, number> };
 export type Assignment = ReadonlyMap<IVL.Kappa, Predicate>;
 
-export function solve(constraints: readonly Constraint[]): Assignment {
-	const assumptions = constraints.flatMap(c => c.context.assumptions);
+export function solve(depth: number, constraints: readonly Constraint[]): Assignment {
+	// A later statement can add another bound to a parameter of the enclosing function.
+	const assumptions = constraints.flatMap(c => c.context.assumptions.filter(a => a.createdAt >= depth));
 	const parameters = groupBy(assumptions, a => a.kappa);
 	return infer(parameters, constraints.filter(needsProof));
 }

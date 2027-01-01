@@ -9,7 +9,7 @@ import { Solver, type Model } from "./solver/v2/solver";
 export type Validity = { tag: "valid" } | { tag: "invalid"; model: Model } | { tag: "unknown"; reason: string };
 
 export const Validity = {
-	check: (formula: IVL.Formula, assignment?: Horn.Assignment): Validity => prove([], formula, assignment),
+	check: (formula: IVL.Formula, assignment?: Horn.Assignment, assumptions: readonly IVL.Formula[] = []): Validity => prove(assumptions, formula, assignment),
 
 	display: (validity: Validity): string =>
 		match(validity)

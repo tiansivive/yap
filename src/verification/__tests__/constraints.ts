@@ -36,5 +36,6 @@ export function simplify({ context, goal }: Case) {
 }
 
 export function solve(cases: readonly Case[]) {
-	return Horn.solve(cases.flatMap(({ context, goal }) => constraints(context, goal)));
+	const goals = cases.flatMap(({ context, goal }) => constraints(context, goal));
+	return Horn.solve(0, goals);
 }

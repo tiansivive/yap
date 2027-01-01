@@ -8,6 +8,7 @@ import * as Eff from "@yap/utils/effects";
 import { elaborateModule } from "../../elaboration/__tests__/module";
 import { run, VC } from "../V2/effects";
 import { infer } from "../V2/infer";
+import { scope } from "../V2/logic/translate";
 import { VerificationServiceV2 } from "../V2/service";
 import { Build, DSL, Print } from "../solver/ivl";
 import { Validity } from "../validity";
@@ -84,6 +85,22 @@ describe("Verification constraints", () => {
 		const [input] = answer.assignment.values();
 		expect(input.body).toEqual(DSL.implies(guard, goal));
 		expect(answer.validity.tag).toBe("valid");
+	});
+
+	it("checks a local definition under x = 5 and leaves the predicate on x to the enclosing function", () => {
+		const goal = DSL.gt(DSL.x, DSL.int(0));
+		const { answer } = run(defaultContext, Metas.empty, function* () {
+			const num = NF.Constructors.Atom("Num");
+			const kappa = yield* EB.Liquid.hole(num);
+			const premise = DSL.and(hole(kappa.val, DSL.x), DSL.eq(DSL.x, DSL.int(5)));
+			const definition = scope("a", { type: "Let", variable: "a" }, num, infer(VC.require(goal)));
+			return yield* VC.bind([witness("x", premise)], definition);
+		});
+		assert(!Eff.failed(answer));
+		expect(answer.validity.tag).toBe("valid");
+		expect(answer.assignment.size).toBe(0);
+		expect(answer.predicates).toEqual(Metas.empty);
+		expect(answer.constraints).toMatchObject([{ context: { assumptions: [{ parameter: { binder: { name: "x" } } }] }, goal: { formula: goal } }]);
 	});
 
 	it("restores the parent context after a result refinement uses its argument as a parameter", () => {
