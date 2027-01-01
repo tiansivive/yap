@@ -50,6 +50,16 @@ describe("Verification scope", () => {
 		expect(validity.tag).toBe(expected);
 	});
 
+	it("uses the precondition of g 5 when g captures the enclosing parameter n", () => {
+		const { constraints, assignment, validity } = verify(String.raw`${below} let f = \n -> { let g = \y -> below n y; return g 5; };`);
+		expect(validity.tag).toBe("valid");
+		const n = [...assignment.values()].find(p => p.param.name.startsWith("n!"));
+		assert(n);
+		const required = DSL.lt(Build.num(5, Build.Real), Build.var_(n.param.name, Build.Real));
+		expect(bounds(constraints)).toContainEqual(required);
+		expect(n.body).toEqual(required);
+	});
+
 	it("specializes the second precondition of g 5 z at the first argument", () => {
 		const { assignment, validity } = verify(String.raw`${below} let f = \z -> {let g = \x y -> below x y; return g 5 z; };`);
 		expect(validity.tag).toBe("valid");

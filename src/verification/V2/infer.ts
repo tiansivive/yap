@@ -10,11 +10,11 @@ export type Inference = VerificationArtefacts & { assignment: Horn.Assignment; v
 
 export function* infer(program: Verification<VerificationArtefacts>): Verification<Inference> {
 	const depth = (yield* reader.ask()).env.length;
-	const premises = yield* hypotheses.asks(context => context.premises.map(p => p.formula));
+	const context = yield* hypotheses.ask();
 	const initial = yield* Metas.registry.get();
 	const result = yield* program;
 	const assignment = Horn.solve(depth, result.constraints);
-	const validity = Validity.check(result.vc, assignment, premises);
+	const validity = Validity.check(result.vc, assignment, context);
 	if (validity.tag !== "valid" || !assignment.size) {
 		return { ...result, assignment, validity, predicates: Metas.empty };
 	}

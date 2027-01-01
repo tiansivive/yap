@@ -12,7 +12,7 @@ import { scope } from "../V2/logic/translate";
 import { VerificationServiceV2 } from "../V2/service";
 import { Build, DSL, Print } from "../solver/ivl";
 import { Validity } from "../validity";
-import { calls, hole, witness } from "./constraints";
+import { calls, context, hole, witness } from "./constraints";
 
 const source = String.raw`
 foreign Fetch: Effect String Num;
@@ -101,6 +101,17 @@ describe("Verification constraints", () => {
 		expect(answer.assignment.size).toBe(0);
 		expect(answer.predicates).toEqual(Metas.empty);
 		expect(answer.constraints).toMatchObject([{ context: { assumptions: [{ parameter: { binder: { name: "x" } } }] }, goal: { formula: goal } }]);
+	});
+
+	it("uses an enclosing predicate only at its assumed argument and captures", () => {
+		const { x, y, int } = DSL;
+		const premise = hole(1, x);
+		const outer = context(witness("x", premise), witness("y"));
+		const otherCapture = Build.atom("=", Build.hole(1, x, new Map([[0, int(5)]])), Build.bool(true));
+		expect(Validity.check(premise, undefined, outer).tag).toBe("valid");
+		expect(Validity.check(hole(1, y), undefined, outer).tag).toBe("unknown");
+		expect(Validity.check(hole(2, x), undefined, outer).tag).toBe("unknown");
+		expect(Validity.check(otherCapture, undefined, outer).tag).toBe("unknown");
 	});
 
 	it("restores the parent context after a result refinement uses its argument as a parameter", () => {

@@ -94,11 +94,7 @@ function needsProof({ context, goal: { formula } }: Constraint) {
 	if (trivial(formula) || context.guards.some(g => g.formula.tag === "False" || isEqualWith(g.formula, formula, ignoreOrigin))) {
 		return false;
 	}
-	if (isMatching(Gamma.Positive, formula)) {
-		const [hole] = formula.args;
-		return hole.arg.tag !== "Var" || !Gamma.lookup(context, hole.arg)?.parameters.includes(hole.kappa);
-	}
-	return true;
+	return !Gamma.assumes(context, formula);
 }
 
 const Alias = { tag: "Atom", op: "=", args: [Patterns.Term.Var, Patterns.Term.Var] } as const;

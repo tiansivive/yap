@@ -2,6 +2,7 @@ import { match } from "ts-pattern";
 
 import type * as Horn from "./horn";
 import { Build } from "./solver/ivl/build";
+import * as Gamma from "./solver/ivl/context";
 import { Patterns } from "./solver/ivl/patterns";
 import type { IVL } from "./solver/ivl/types";
 import { Solver, type Model } from "./solver/v2/solver";
@@ -9,7 +10,10 @@ import { Solver, type Model } from "./solver/v2/solver";
 export type Validity = { tag: "valid" } | { tag: "invalid"; model: Model } | { tag: "unknown"; reason: string };
 
 export const Validity = {
-	check: (formula: IVL.Formula, assignment?: Horn.Assignment, assumptions: readonly IVL.Formula[] = []): Validity => prove(assumptions, formula, assignment),
+	check: (formula: IVL.Formula, assignment?: Horn.Assignment, context = Gamma.empty): Validity => {
+		const premises = context.premises.map(p => p.formula);
+		return prove(context, premises, formula, assignment);
+	},
 
 	display: (validity: Validity): string =>
 		match(validity)
@@ -19,16 +23,20 @@ export const Validity = {
 			.exhaustive(),
 };
 
-const prove = (assumptions: readonly IVL.Formula[], formula: IVL.Formula, assignment?: Horn.Assignment): Validity =>
+const prove = (context: Gamma.Context, assumptions: readonly IVL.Formula[], formula: IVL.Formula, assignment?: Horn.Assignment): Validity =>
 	match(formula)
-		.with(Patterns.Formula.And, ({ values }) => combine(values.map(f => prove(assumptions, f, assignment))))
-		.with(Patterns.Formula.Forall, ({ body }) => proveGuarded(assumptions, body, assignment))
+		.with(Patterns.Formula.And, ({ values }) => combine(values.map(f => prove(context, assumptions, f, assignment))))
+		.with(Patterns.Formula.Forall, ({ body }) => proveGuarded(context, assumptions, body, assignment))
+		.when(
+			goal => Gamma.assumes(context, goal),
+			() => ({ tag: "valid" }) as const,
+		)
 		.otherwise(goal => discharge(assumptions, goal, assignment));
 
-const proveGuarded = (assumptions: readonly IVL.Formula[], formula: IVL.Formula, assignment?: Horn.Assignment): Validity =>
+const proveGuarded = (context: Gamma.Context, assumptions: readonly IVL.Formula[], formula: IVL.Formula, assignment?: Horn.Assignment): Validity =>
 	match(formula)
-		.with(Patterns.Formula.Implies, ({ left, right }) => proveGuarded([...assumptions, left], right, assignment))
-		.otherwise(goal => prove(assumptions, goal, assignment));
+		.with(Patterns.Formula.Implies, ({ left, right }) => proveGuarded(context, assumptions.concat(left), right, assignment))
+		.otherwise(goal => prove(context, assumptions, goal, assignment));
 
 const combine = (results: readonly Validity[]): Validity =>
 	match(results.find(r => r.tag === "invalid"))

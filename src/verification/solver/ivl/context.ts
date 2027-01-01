@@ -24,7 +24,7 @@ export type Context = {
 	issue?: "Duplicate binder" | "Unresolved parameter" | "Unsupported guard";
 };
 
-type Declaration = { binding: Binding; level: number; parameters: readonly IVL.Kappa[] };
+type Declaration = { binding: Binding; level: number; parameters: readonly IVL.Hole[] };
 type Premise = { owner: Binding; formula: IVL.Formula };
 type Point = Simplify.Definition & { premise: Premise };
 export type Guard = Fact & { owner: Binding };
@@ -44,7 +44,7 @@ export function extend(parent: Context, hypothesis: Hypothesis, createdAt: (kapp
 	const [parameters, conditions] = partition(premise ? conjuncts(premise) : [], f => isMatching(Assumed, f));
 	const added = conditions.filter(f => f.tag !== "True").map(formula => ({ owner: binding, formula }));
 	const defined = added.reduce(define, child);
-	const scope = parameters.reduce((current, { args: [hole] }) => assume(current, hole.kappa, hole.arg, createdAt(hole.kappa)), defined);
+	const scope = parameters.reduce((current, { args: [hole] }) => assume(current, hole, createdAt(hole.kappa)), defined);
 	const premises = parent.premises.concat(added);
 	const guards = scope.guards.concat(simplify(scope, added));
 	const issue = guards.some(g => g.tag === "Unsupported") ? "Unsupported guard" : scope.issue;
@@ -54,6 +54,14 @@ export function extend(parent: Context, hypothesis: Hypothesis, createdAt: (kapp
 const declare = RM.upsertAt(S.Eq)<Declaration>;
 export const Positive = { tag: "Atom", op: "=", args: [Patterns.Term.Hole, { tag: "Bool", value: true }] } as const;
 const Assumed = { ...Positive, args: [{ ...Patterns.Term.Hole, arg: Patterns.Term.Var }, Positive.args[1]] } as const;
+
+export function assumes(context: Context, goal: IVL.Formula) {
+	if (!isMatching(Assumed, goal)) {
+		return false;
+	}
+	const [hole] = goal.args;
+	return lookup(context, hole.arg)?.parameters.some(p => isEqual(p, hole)) ?? false;
+}
 
 export function constraints(context: Context, goal: IVL.Formula): Constraint[] {
 	return conjuncts(goal).map(part => ({ context, goal: fact(context, part) }));
@@ -99,15 +107,16 @@ function onePoint(context: Context, left: IVL.Term, rhs: IVL.Term) {
 	return available ? { name: left.name, rhs: expression.value } : undefined;
 }
 
-function assume(context: Extension, kappa: IVL.Kappa, arg: IVL.Binder, createdAt: number): Extension {
+function assume(context: Extension, hole: IVL.Hole & { arg: IVL.Binder }, createdAt: number): Extension {
+	const { kappa, arg } = hole;
 	const entry = lookup(context, arg);
 	if (!entry) {
 		return { ...context, issue: "Unresolved parameter" };
 	}
 	// Checking x can introduce a fresh v with κ(v) and v = x. When Γ already contains κ(x), the requirement belongs to x.
 	const rhs = context.definitions.get(arg.name)?.rhs;
-	const variables = declare(arg.name, { ...entry, parameters: entry.parameters.concat(kappa) })(context.variables);
-	if (rhs?.tag === "Var" && lookup(context, rhs)?.parameters.includes(kappa)) {
+	const variables = declare(arg.name, { ...entry, parameters: entry.parameters.concat(hole) })(context.variables);
+	if (rhs?.tag === "Var" && lookup(context, rhs)?.parameters.some(p => p.kappa === kappa && isEqual(p.env, hole.env))) {
 		return { ...context, variables };
 	}
 	const assumption = { kappa, parameter: entry.binding, createdAt };
